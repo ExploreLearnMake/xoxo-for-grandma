@@ -8,7 +8,7 @@ const html = fs.readFileSync(dir + '/Index.html', 'utf8').replace("<?!= include(
 const calls = [];
 const today = '2026-12-18';
 const fixtures = {
-  api_bootstrap: () => ({ today, groups: [{ id: 'g1', name: 'Cal, Dee & Eli' }, { id: 'g2', name: 'Ada & Ben' }], holidays: [{ id: 'h1', title: 'Christmas' }], themes: [{ key: 'sunday supper', label: 'Sunday supper', emoji: '🍲' }], testMode: true, defaultTime: '4:00 PM', backupGroups: ['g1', 'g2'] }),
+  api_bootstrap: () => ({ today, groups: [{ id: 'g1', name: 'Cal, Dee & Eli' }, { id: 'g2', name: 'Ada & Ben' }], holidays: [{ id: 'h1', title: 'Christmas' }], themes: [{ key: 'sunday supper', label: 'Sunday supper', emoji: '🍲' }], testMode: true, defaultTime: '4:00 PM', backupGroups: ['g1', 'g2'], grandmaGuest: 'Pat' }),
   api_getMonth: () => ({ today, label: 'December 2026', days: [{ date: '2026-12-20', label: 'Sun Dec 20', entries: [{ id: 'e1', status: 'backup', hosts: ['g1'], hostNames: ['Cal'], label: 'Cal (backup)', time: '4:00 PM', type: 'dinner', placeType: 'home' }], away: [], holidays: [] }] }),
   api_getFormData: (date, gids, entryId) => entryId ? Object.assign(fixtures.api_getFormData(), { entry: { id: 'e2', hosts: ['g1', 'g2'], time: '5:00 PM', placeType: 'home', coming: [], type: 'dinner', title: '', meal: '', notes: '', theme: '' } }) : ({ date: '2026-12-20', dateLabel: 'Sunday, December 20', entry: null, groups: [{ id: 'g1', name: 'Cal', address: '' }, { id: 'g2', name: 'Ada', address: '' }], membersByGroup: { g1: ['Eli'], g2: ['Ada'] }, recentMeals: [], warnings: [], sunsetMin: 1050, rideNudgeAfter: 'sunset', lengthHours: 2, defaultTime: '4:00 PM' }),
   api_notesFor: () => [{ person: 'Eli', note: 'test', kind: 'preference', label: '💬 Preference' }, { person: 'Grandma', note: 'test', kind: 'allergy', label: '⚠️ Allergy' }],
@@ -70,8 +70,11 @@ const check = (cond, msg) => { if (!cond) throw new Error('FAIL: ' + msg); conso
   click($('#extra [data-tip="ride"]'));
   check(/ride/.test($('#tip-title').textContent), 'ride help opens');
   click($('[data-act="closeTip"]'));
+  check($('#gw') && !$('#gw').checked && /Pat is welcome/.test($('#gw').parentElement.textContent), 'guest box shows, unticked');
+  $('#gw').checked = true;
   click($('[data-act="saveForm"]')); await tick();
   check(calls.some(c => c[0] === 'api_saveEntry'), 'save calls api_saveEntry');
+  check(calls.filter(c => c[0] === 'api_saveEntry').pop()[1][0].guestWelcome === true, 'save sends guest welcome');
   click($('#tabbar [data-act="settings"]'));
   check(/Settings/.test($('h1').textContent) && $('#tabbar [data-tab="settings"]').getAttribute('aria-current') === 'page', 'Settings tab opens Settings');
   click($('[data-act="myGroup"]')); await tick();

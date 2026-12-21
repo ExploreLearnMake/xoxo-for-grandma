@@ -66,6 +66,7 @@ const TIPS = {
     <p><b>${esc(noteLabel('avoid'))}:</b> they don't eat it, for health, belief or choice. Leave it off their plate.</p>
     <p><b>${esc(noteLabel('preference'))}:</b> a like or dislike. Nice to know, no special steps.</p>
     <p>Only add a note if the person wants it shared. It shows only when they're coming, and never in Discord.</p>` },
+  guest: { title: "Grandma's friend", body: () => `<p>Tick this when ${esc(guestName() || 'Grandma\'s friend')} is welcome at this dinner. Grandma's invitation then says she can invite her, and asks her to let you know.</p><p>Leave it unticked for a smaller dinner. Grandma won't see anything about it.</p>` },
   ride: { title: "Grandma's ride", body: () => `<p>Grandma usually drives herself. If dinner ends after dark, think about offering her a ride.</p><p>The driver and pickup time go on her invitation.</p>` },
   theme: { title: 'Invitation theme', body: () => `<p>The theme sets the colors and emoji on Grandma's invitation, like 🎂 for a birthday or 💞 for an anniversary.</p><p><b>Pick for me</b> chooses one that fits the day.</p>` },
   handoff: { title: 'Handing off a day', body: () => `<p>Use this when the family already agreed who takes over. Only that group gets an email.</p><p>To let anyone pick it up, go back and tap <b>Drop</b> instead.</p>` },
@@ -77,6 +78,16 @@ const TIPS = {
   cancel: { title: 'Cancel for everyone', body: () => `<p>This is for when the whole thing is off, like a kiss or party that can't happen. It comes off the calendar for every group at once.</p><p>If your group just can't make it, use <b>Leave this kiss</b> or <b>Drop</b> instead, so the others keep their plans.</p><p>If cancelling leaves the week without a hug, the backup group gets Sunday again.</p>` },
   holiday: { title: 'Holiday sign-up', body: () => `<p>Enter how many from your group are coming so the host can plan. Then tap <b>We'll bring it</b> on a dish, or add your own.</p><p>If anyone coming has an allergy, it shows at the top. Check it before you pick a dish.</p>` }
 };
+/** Grandma's guest (a first name from Settings). Blank hides the box. */
+function guestName() { return (S.boot && S.boot.grandmaGuest) || ''; }
+function guestBox(e) {
+  const g = guestName(); if (!g) return '';
+  return `<div class="hrow"><label class="check"><input type="checkbox" id="gw" ${e && e.guestWelcome ? 'checked' : ''}> Tell Grandma ${esc(g)} is welcome to come</label>${help('guest')}</div>`;
+}
+function guestLine(e) {
+  const g = guestName();
+  return g && e.guestWelcome ? `<br><span class="muted">${esc(g)} is welcome to come</span>` : '';
+}
 function backupName() {
   const ids = (S.boot && S.boot.backupGroups) || [];
   if (!ids.length) return 'the backup group has it';
@@ -199,6 +210,7 @@ function dayView(date) {
       ${e.meal ? `<br><span class="muted">Meal: ${esc(e.meal)}${e.surprise ? ' (a surprise for Grandma)' : ''}</span>` : ''}
       ${e.ride === 'driver' && e.driver ? `<br><span class="muted">Ride: ${esc(e.driver)}${e.pickup ? ' at ' + esc(e.pickup) : ''}</span>` : ''}
       ${e.notes ? `<br><span class="muted">${esc(e.notes)}</span>` : ''}
+      ${guestLine(e)}
       <div>${actions}</div></div>`;
   }).join('');
   const hasClaim = d.entries.some(e => e.status === 'claimed');
@@ -270,6 +282,7 @@ function openForm(o) {
       <div id="extra" class="${e ? '' : 'hidden'}">
         <label for="meal">Meal (optional)</label><input type="text" id="meal" value="${esc(e ? e.meal : '')}">
         <label class="check"><input type="checkbox" id="surp" ${e && e.surprise ? 'checked' : ''}> Keep the meal a surprise for Grandma</label>
+        ${guestBox(e)}
         ${d.recentMeals.length ? `<p class="muted">Recent meals: ${d.recentMeals.map(m => esc(m.meal)).join(', ')}</p>` : ''}
         ${labelHelp("Grandma's ride", 'ride')}
         <label class="check"><input type="radio" name="ride" value="self" ${!e || e.ride !== 'driver' ? 'checked' : ''} data-change="rideUi"> Grandma drives herself</label>
@@ -342,7 +355,7 @@ function saveForm() {
     title: F.d.entry ? F.d.entry.title : '', hosts: hosts, placeType: pt,
     placeName: pt === 'home' ? '' : val('pn'), address: pt === 'home' ? val('ha') : val('pa'), saveAddress: checked('hsave'),
     ride: ride === 'driver' ? 'driver' : 'self', driver: val('dr'), pickup: val('pu'),
-    meal: val('meal'), surprise: checked('surp'), coming: comingNames(), notes: val('nt'), theme: val('th')
+    meal: val('meal'), surprise: checked('surp'), guestWelcome: checked('gw'), coming: comingNames(), notes: val('nt'), theme: val('th')
   };
   const moved = F.entryId && p.date !== F.d.date;
   call('api_saveEntry', p).then(() => {
@@ -452,6 +465,7 @@ function planHoliday(e) {
     <label for="hpn">Place name (optional)</label><input type="text" id="hpn" placeholder="For example: Jessica's house" value="${esc(e ? e.placeName : '')}">
     <label for="hpa">Address (optional)</label><input type="text" id="hpa" value="${esc(e ? e.address : '')}">
     <label for="hm">What kind of meal? (optional)</label><input type="text" id="hm" placeholder="For example: finger-food potluck" value="${esc(e ? e.meal : '')}">
+    ${guestBox(e)}
     ${e ? `<label for="hnt">Notes (optional)</label><textarea id="hnt">${esc(e.notes || '')}</textarea>
       <button class="big"${act('saveHoliday', { id: e.id })}>Save for everyone</button>`
       : `<label for="hneed">What's needed, one per line</label><textarea id="hneed" placeholder="Main dish&#10;Side&#10;Dessert&#10;Drinks"></textarea>
@@ -468,7 +482,7 @@ function holiday(id) {
     const people = d.membersByGroup[S.group] || [];
     const where = e.placeType === 'restaurant' ? (e.placeName || 'A restaurant') : (e.placeName || 'At ' + e.hostNames[0] + "'s");
     show(`${back('Home', 'home')}${headingHelp('h1', '🎉 ' + esc(e.title || 'Holiday meal'), 'holiday')}
-      <div class="card">${esc(e.dateLabel)} at ${esc(e.time)}<br>${esc(where)}${e.address ? '<br><span class="muted">' + esc(e.address) + '</span>' : ''}${e.meal ? '<br>' + esc(e.meal) : ''}${e.notes ? '<br><span class="muted">' + esc(e.notes) + '</span>' : ''}
+      <div class="card">${esc(e.dateLabel)} at ${esc(e.time)}<br>${esc(where)}${e.address ? '<br><span class="muted">' + esc(e.address) + '</span>' : ''}${e.meal ? '<br>' + esc(e.meal) : ''}${e.notes ? '<br><span class="muted">' + esc(e.notes) + '</span>' : ''}${guestLine(e)}
         <div><button${act('editHoliday')}>Edit or move</button><button class="danger"${act('cancelEntry', { id: e.id, back: 'openHoliday' })}>Cancel for everyone</button></div></div>
       ${notesForComing(d.notes)}
       <p>Total coming</p><div class="total">${d.total}</div>
@@ -501,14 +515,14 @@ function createHoliday() {
   call('api_createHoliday', {
     actingGroup: S.group, title: val('ht'), date: val('hdt'), time: val('htm'), host: val('hh'),
     placeType: document.querySelector('input[name=hpt]:checked').value, placeName: val('hpn'), address: val('hpa'),
-    meal: val('hm'), needed: document.getElementById('hneed').value
+    meal: val('hm'), guestWelcome: checked('gw'), needed: document.getElementById('hneed').value
   }).then(r => call('api_bootstrap').then(b => { S.boot = b; holiday(r.id); }));
 }
 function saveHoliday(id) {
   call('api_updateHoliday', {
     id: id, actingGroup: S.group, title: val('ht'), date: val('hdt'), time: val('htm'), host: val('hh'),
     placeType: document.querySelector('input[name=hpt]:checked').value, placeName: val('hpn'), address: val('hpa'),
-    meal: val('hm'), notes: val('hnt')
+    meal: val('hm'), notes: val('hnt'), guestWelcome: checked('gw')
   }).then(() => call('api_bootstrap')).then(b => { S.boot = b; toast('Saved for everyone.'); holiday(id); });
 }
 function saveHeadcount(id) {

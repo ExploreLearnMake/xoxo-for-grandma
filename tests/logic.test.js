@@ -231,3 +231,11 @@ test('anniversary is an invitation theme', () => {
   assert.equal(X.themeFor('Anniversary', 'dinner').label, 'Anniversary');
   assert.equal(X.themeFor('anniversary', 'dinner').emoji, '💞');
 });
+
+test("Grandma's guest on her card", () => {
+  const base = { date: '2026-12-27', startMin: 960, type: 'dinner', kind: 'hug', hostNames: ['Ada & Ben'], placeType: 'home' };
+  assert.ok(!X.grandmaCard(base).lines.some(l => l.name === 'Bring a friend'));
+  const c = X.grandmaCard({ ...base, guestName: 'Pat' });
+  const line = c.lines.find(l => l.name === 'Bring a friend');
+  assert.equal(line.value, 'Pat is welcome to come too. Just let Ada & Ben know.');
+});
