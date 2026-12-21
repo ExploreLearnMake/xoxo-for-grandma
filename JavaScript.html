@@ -1,0 +1,585 @@
+<script>
+const S = { boot: null, group: localStorage.getItem('xoxo-group') || '', y: 0, m: 0, mode: 'see', month: null };
+const $app = document.getElementById('app');
+
+// ---------- helpers ----------
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+function call(fn, ...args) {
+  busy(true);
+  return new Promise((resolve, reject) => {
+    google.script.run
+      .withSuccessHandler(r => { busy(false); if (r && r.ok === false) { toast(r.error || 'Something went wrong.'); reject(r); } else resolve(r); })
+      .withFailureHandler(e => { busy(false); toast('Something went wrong: ' + (e && e.message || e)); reject(e); })[fn](...args);
+  });
+}
+function busy(on) { document.getElementById('busy').style.display = on ? 'flex' : 'none'; }
+function toast(msg) { const t = document.getElementById('toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => t.style.display = 'none', 4000); }
+function groupName(id) { const g = (S.boot.groups || []).find(x => x.id === id); return g ? g.name : id; }
+function val(id) { const el = document.getElementById(id); return el ? el.value.trim() : ''; }
+function checked(id) { const el = document.getElementById(id); return !!(el && el.checked); }
+// show(html, tab) draws a screen. tab names the bottom-bar button to mark as
+// the current one: 'hug', 'kiss', 'calendar', 'settings', or none for home.
+function show(html, tab) {
+  $app.innerHTML = html; window.scrollTo(0, 0);
+  const bar = document.getElementById('tabbar');
+  bar.classList.toggle('hidden', !S.group);
+  bar.querySelectorAll('[data-tab]').forEach(b => {
+    if (b.dataset.tab === tab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current');
+  });
+}
+function modeTab() { return S.mode === 'see' ? 'calendar' : S.mode; }
+// act('name', {key: value}) writes data-act="name" data-key="value" on a button.
+// The click listener at the end of this file runs ACTIONS[name].
+function act(name, data) {
+  return ` data-act="${esc(name)}"` + Object.keys(data || {}).map(k => ` data-${k}="${esc(data[k])}"`).join('');
+}
+function back(label, view, data) { return `<button class="link"${act(view, data)}>‹ ${esc(label || 'Back')}</button>`; }
+function parseTime(v) {
+  const m = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i.exec(String(v || '').trim()); if (!m) return null;
+  let h = +m[1]; const mm = m[2] ? +m[2] : 0; const ap = (m[3] || '').toLowerCase();
+  if (ap === 'pm' && h !== 12) h += 12; if (ap === 'am' && h === 12) h = 0; return h * 60 + mm;
+}
+function fmtTime(min) { const h = Math.floor(min / 60), m = min % 60; return ((h % 12) || 12) + ':' + String(m).padStart(2, '0') + ' ' + (h >= 12 ? 'PM' : 'AM'); }
+function timeOptions(selected, from, to) {
+  const sel = parseTime(selected); let out = '';
+  for (let t = from; t <= to; t += 15) out += `<option ${t === sel ? 'selected' : ''}>${fmtTime(t)}</option>`;
+  return out;
+}
+// ---------- quick tips ----------
+// help('key') draws a small ? button. Tapping it opens TIPS[key] in a sheet.
+function help(key, what) {
+  return `<button type="button" class="help"${act('tip', { tip: key })} aria-label="Help: ${esc(what || TIPS[key].title)}">?</button>`;
+}
+function headingHelp(tag, text, key) { return `<div class="hrow"><${tag}>${text}</${tag}>${help(key)}</div>`; }
+function labelHelp(text, key, forId) { return `<div class="hrow"><label${forId ? ` for="${forId}"` : ''}>${esc(text)}</label>${help(key)}</div>`; }
+const TIPS = {
+  app: { title: 'What is XOXO for Grandma?', body: () => `<p>It's how our family takes turns having dinner with Grandma.</p>
+    <p><b>A hug</b> is one group taking Grandma to dinner. <b>A kiss</b> is two or more groups together. Every week needs at least one hug, and kisses can happen any time.</p>
+    <p>If nobody claims a Sunday, ${esc(backupName())} as the backup.</p>
+    <p>Use the bar at the bottom: <b>Hug</b> or <b>Kiss</b> to pick a day, <b>Calendar</b> to see who has Grandma when, and <b>Settings</b> for your group's people, busy dates and dietary notes.</p>` },
+  group: { title: 'Which group are you?', body: () => `<p>Pick the household you plan dinners with. Your phone remembers it, so you only do this once.</p><p>Grandkids can add their own group. You can switch any time in Settings.</p>` },
+  hug: { title: 'Giving a hug', body: () => `<p>A hug is your group taking Grandma to dinner, at your home or a restaurant.</p><p>Pick a day, set the time and place, and save. The family sees it in Discord, and Grandma gets an invitation before the day.</p>` },
+  kiss: { title: 'Planning a kiss', body: () => `<p>A kiss is two or more groups having dinner with Grandma together.</p><p>Pick a day, then check the groups who are coming. You can also join another group's hug from the calendar to turn it into a kiss.</p>` },
+  calendar: { title: 'Reading the calendar', body: () => `<p>Sundays have a stripe on the left. Your group's dinners are filled in.</p><p>A dashed chip means the backup group is holding the day. <b>Open</b> means nobody has it yet. ✈ means someone is away, and ★ marks a holiday, birthday or anniversary.</p><p>Tap any day to see the details or claim it.</p>` },
+  coming: { title: "Who's coming", body: () => `<p>Check the people who will be there. It helps the host plan food.</p><p>Dietary notes show only for the people you check.</p>` },
+  notes: { title: 'Kinds of dietary notes', body: () => `<p><b>${esc(noteLabel('allergy'))}:</b> eating it can make them sick. Check ingredients with them before you cook or order, keep their food apart, and label dishes.</p>
+    <p><b>${esc(noteLabel('avoid'))}:</b> they don't eat it, for health, belief or choice. Leave it off their plate.</p>
+    <p><b>${esc(noteLabel('preference'))}:</b> a like or dislike. Nice to know, no special steps.</p>
+    <p>Only add a note if the person wants it shared. It shows only when they're coming, and never in Discord.</p>` },
+  ride: { title: "Grandma's ride", body: () => `<p>Grandma usually drives herself. If dinner ends after dark, think about offering her a ride.</p><p>The driver and pickup time go on her invitation.</p>` },
+  theme: { title: 'Invitation theme', body: () => `<p>The theme sets the colors and emoji on Grandma's invitation, like 🎂 for a birthday or 💞 for an anniversary.</p><p><b>Pick for me</b> chooses one that fits the day.</p>` },
+  handoff: { title: 'Handing off a day', body: () => `<p>Use this when the family already agreed who takes over. Only that group gets an email.</p><p>To let anyone pick it up, go back and tap <b>Drop</b> instead.</p>` },
+  reminders: { title: 'People and reminders', body: () => `<p>Reminder emails and calendar invites go to people in your group who have an email and <b>Gets reminders</b> checked.</p><p>Kids can be listed without an email so you can check them off as coming.</p>` },
+  busy: { title: 'Busy dates', body: () => `<p>Days your group can't host. The calendar shows you as busy so others can plan around it.</p>` },
+  away: { title: 'Grandma away', body: () => `<p>Days Grandma is away or busy. The calendar shows them so nobody plans dinner then.</p>` },
+  dates: { title: 'Holidays, birthdays and anniversaries', body: () => `<p>These show on the calendar so everyone sees them while planning. They don't plan a meal by themselves.</p><p>To plan a big family meal with a dish sign-up, use <b>Plan a holiday meal</b> in Settings.</p>` },
+  move: { title: 'Moving a hug or kiss', body: () => `<p>Change the date or time here and it moves for everyone on it. The calendar updates, and the other groups get an email and a note in #xoxo-planning.</p><p>If Grandma already has her invitation, she gets a short "change of plans" note and a fresh invitation before the new day.</p>` },
+  cancel: { title: 'Cancel for everyone', body: () => `<p>This is for when the whole thing is off, like a kiss or party that can't happen. It comes off the calendar for every group at once.</p><p>If your group just can't make it, use <b>Leave this kiss</b> or <b>Drop</b> instead, so the others keep their plans.</p><p>If cancelling leaves the week without a hug, the backup group gets Sunday again.</p>` },
+  holiday: { title: 'Holiday sign-up', body: () => `<p>Enter how many from your group are coming so the host can plan. Then tap <b>We'll bring it</b> on a dish, or add your own.</p><p>If anyone coming has an allergy, it shows at the top. Check it before you pick a dish.</p>` }
+};
+function backupName() {
+  const ids = (S.boot && S.boot.backupGroups) || [];
+  if (!ids.length) return 'the backup group has it';
+  const names = ids.map(groupName);
+  return names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] + ' share it' : names[0] + ' has it';
+}
+function openTip(key) {
+  const t = TIPS[key]; if (!t) return;
+  openTip.from = document.activeElement;
+  document.getElementById('tip-title').textContent = t.title;
+  document.getElementById('tip-body').innerHTML = t.body();
+  document.getElementById('tip').classList.remove('hidden');
+  document.querySelector('#tip button').focus();
+}
+function closeTip() {
+  document.getElementById('tip').classList.add('hidden');
+  if (openTip.from && openTip.from.focus) openTip.from.focus();
+}
+
+// ---------- dietary notes ----------
+// Allergies come first and stand out, because they need more care than a preference.
+const NOTE_KINDS = { allergy: { label: 'Allergy', icon: '⚠️' }, avoid: { label: 'Avoids', icon: '🚫' }, preference: { label: 'Preference', icon: '💬' } };
+function noteKind(k) { k = String(k || '').toLowerCase(); return NOTE_KINDS[k] ? k : 'preference'; }
+function noteLabel(k) { const n = NOTE_KINDS[noteKind(k)]; return n.icon + ' ' + n.label; }
+function noteLine(n, extra) {
+  const k = noteKind(n.kind);
+  return `<div class="dnote k-${k}"><span class="kind">${esc(n.label || noteLabel(k))}</span> <b>${esc(n.person)}</b>: ${esc(n.note)}${extra || ''}</div>`;
+}
+const KIND_ORDER = { allergy: 0, avoid: 1, preference: 2 };
+function sortNotes(list) { return list.slice().sort((a, b) => KIND_ORDER[noteKind(a.kind)] - KIND_ORDER[noteKind(b.kind)]); }
+function notesForComing(list) {
+  if (!list.length) return '';
+  list = sortNotes(list);
+  const allergy = list.some(n => noteKind(n.kind) === 'allergy');
+  return `<div class="dnotes">${headingHelp('h3', 'Dietary notes for people coming', 'notes')}
+    ${allergy ? '<p class="allergy-step"><b>Someone coming has an allergy.</b> Check ingredients with them before you cook or order, keep their food apart, and label dishes.</p>' : ''}
+    ${list.map(n => noteLine(n)).join('')}</div>`;
+}
+
+function themeOptions(sel) { return '<option value="">Pick for me</option>' + S.boot.themes.map(t => `<option value="${t.key}" ${t.key === sel ? 'selected' : ''}>${t.emoji} ${esc(t.label)}</option>`).join(''); }
+
+// ---------- start ----------
+call('api_bootstrap').then(b => {
+  S.boot = b;
+  const p = b.today.split('-'); S.y = +p[0]; S.m = +p[1];
+  if (!b.groups.some(g => g.id === S.group)) S.group = '';
+  S.group ? home() : pickGroup();
+});
+
+function pickGroup() {
+  show(`${intro()}
+    ${headingHelp('h2', 'Which group are you?', 'group')}
+    <p class="muted">Your phone will remember this. You can change it any time.</p>
+    ${S.boot.groups.map(g => `<button class="big alt" ${act('setGroup', { id: g.id })}>${esc(g.name)}</button>`).join('')}
+    <p class="muted">Not listed? <button class="link"${act('addGroup')}>Add your group</button></p>`);
+}
+function setGroup(id) { S.group = id; localStorage.setItem('xoxo-group', id); home(); }
+
+// The short description a new visitor sees first.
+function intro() {
+  return `<div class="intro">
+    <h1>Dinner with Grandma, shared by the family</h1>
+    <p>Each week, a group in the family takes Grandma to dinner. Sign up for a day here, and Grandma gets a sweet invitation.</p>
+    <p><b>🤗 A hug</b> is one group. <b>💋 A kiss</b> is two or more groups together. Every week needs at least one hug.</p>
+  </div>`;
+}
+function home() {
+  const hol = S.boot.holidays.map(h => `<button class="big holiday" ${act('openHoliday', { id: h.id })}>🎉 ${esc(h.title)}<small>Headcount and dish sign-up</small></button>`).join('');
+  show(`<p class="muted">You're with <b>${esc(groupName(S.group))}</b>. <button class="link"${act('pickGroup')}>Change</button></p>
+    ${S.boot.testMode ? '<div class="warn">Test mode is on: emails go only to Gordon.</div>' : ''}
+    ${intro()}
+    ${hol ? '<h2>Coming up</h2>' + hol : ''}
+    <h2>Getting around</h2>
+    <ul class="how">
+      <li><b>🤗 Hug</b> picks a day for your group.</li>
+      <li><b>💋 Kiss</b> picks a day for two or more groups.</li>
+      <li><b>🗓️ Calendar</b> shows who has Grandma when.</li>
+      <li><b>⚙️ Settings</b> has your people, busy dates and dietary notes.</li>
+    </ul>
+    <p class="muted">Tap any <span class="help-sample" aria-hidden="true">?</span> for a quick tip.</p>`);
+}
+
+// ---------- month ----------
+function month(mode, dy) {
+  S.view = '';
+  if (mode) S.mode = mode;
+  if (dy) { S.m += dy; if (S.m > 12) { S.m = 1; S.y++; } if (S.m < 1) { S.m = 12; S.y--; } }
+  call('api_getMonth', S.y, S.m).then(r => { S.month = r; renderMonth(); });
+}
+function renderMonth() {
+  const r = S.month, today = r.today;
+  const head = S.mode === 'hug' ? '🤗 Pick a day for your hug' : S.mode === 'kiss' ? '💋 Pick a day for your kiss' : '🗓️ Calendar';
+  const days = r.days.filter(d => d.date >= today || S.mode === 'see').map(d => {
+    const dow = new Date(d.date + 'T12:00:00').getDay();
+    const chips = d.entries.map(e => `<span class="chip ${e.status === 'backup' ? 'backup' : e.status === 'open' ? 'open' : ''} ${e.hosts.includes(S.group) ? 'mine' : ''}">${esc(e.label)}${e.time ? ' · ' + esc(e.time) : ''}</span>`).join('')
+      + d.away.map(a => `<span class="chip away">${esc(a.who)} away</span>`).join('')
+      + d.holidays.map(h => `<span class="chip holiday">${esc(h)}</span>`).join('');
+    return `<button class="day ${dow === 0 ? 'sunday' : ''} ${d.date < today ? 'past' : ''}" ${act('dayView', { date: d.date })}><span class="date">${esc(d.label)}</span><span>${chips || '<span class="muted">Open day</span>'}</span></button>`;
+  }).join('');
+  show(`${headingHelp('h1', head, S.mode === 'see' ? 'calendar' : S.mode)}
+    <div class="top"><button${act('shiftMonth', { delta: -1 })} aria-label="Previous month">‹</button><h2>${esc(r.label)}</h2><button${act('shiftMonth', { delta: 1 })} aria-label="Next month">›</button></div>
+    ${days || '<p class="muted">Nothing left this month.</p>'}`, modeTab());
+}
+
+function dayView(date) {
+  const d = S.month.days.find(x => x.date === date);
+  const past = date < S.month.today;
+  const cards = d.entries.map(e => {
+    const mine = e.hosts.includes(S.group);
+    let actions = '';
+    if (!past) {
+      if (e.type === 'holiday meal') actions += `<button class="primary" ${act('openHoliday', { id: e.id })}>Open the sign-up</button>`;
+      if (e.status === 'backup' || e.status === 'open') actions += `<button class="primary"${act('openForm', { date: date, mode: 'hug' })}>Give this hug</button>`;
+      else if (mine) actions += `<button${act('openForm', { entry: e.id })}>Edit or move</button><button${act('handOff', { id: e.id })}>Hand off</button><button class="danger"${act('drop', { id: e.id, many: e.hosts.length > 1 })}>${e.hosts.length > 1 ? 'Leave this kiss' : 'Drop'}</button>`
+        + (e.hosts.length > 1 ? `<button class="danger"${act('cancelEntry', { id: e.id, back: 'renderMonth' })}>Cancel for everyone</button>` : '');
+      else if (e.status === 'claimed' && e.type !== 'holiday meal') actions += `<button${act('join', { id: e.id })}>Join (make it a kiss)</button>`;
+    }
+    const where = e.placeType === 'restaurant' ? (e.placeName || 'A restaurant') : (e.placeName || (e.status === 'claimed' ? 'At ' + e.hostNames[0] + "'s" : ''));
+    return `<div class="card"><b>${esc(e.label)}</b><br>${esc(e.time)}${where ? ' · ' + esc(where) : ''}
+      ${e.meal ? `<br><span class="muted">Meal: ${esc(e.meal)}${e.surprise ? ' (a surprise for Grandma)' : ''}</span>` : ''}
+      ${e.ride === 'driver' && e.driver ? `<br><span class="muted">Ride: ${esc(e.driver)}${e.pickup ? ' at ' + esc(e.pickup) : ''}</span>` : ''}
+      ${e.notes ? `<br><span class="muted">${esc(e.notes)}</span>` : ''}
+      <div>${actions}</div></div>`;
+  }).join('');
+  const hasClaim = d.entries.some(e => e.status === 'claimed');
+  show(`${back('Back to the month', 'renderMonth')}<h1>${esc(d.label)}</h1>
+    ${d.away.map(a => `<div class="warn">${esc(a.who)} ${a.who === 'Grandma' ? 'is away' : 'is busy'}${a.note ? ': ' + esc(a.note) : ''}.</div>`).join('')}
+    ${d.holidays.map(h => `<div class="note">${esc(h)}</div>`).join('')}
+    ${cards || '<p class="muted">Nothing planned yet.</p>'}
+    ${past ? '' : `<button class="big"${act('openForm', { date: date, mode: 'hug' })}>🤗 Give a hug on this day</button>
+    <button class="big alt"${act('openForm', { date: date, mode: 'kiss' })}>💋 Plan a kiss on this day</button>`}
+    ${hasClaim && !past ? '<p class="muted">Another dinner the same week is fine. Every week just needs at least one hug.</p>' : ''}`, modeTab());
+}
+
+function join(id) { call('api_joinEntry', id, S.group).then(() => { toast("You're in. It's a kiss now!"); month(); }); }
+function drop(id, leaving) {
+  if (!confirm(leaving ? 'Take your group off this kiss?' : 'Drop this day? It will be posted so someone else can pick it up.')) return;
+  call('api_dropEntry', id, S.group).then(() => { toast(leaving ? 'Your group is off this kiss.' : 'Dropped. The family has been told in Discord.'); month(); });
+}
+function handOff(id) {
+  const opts = S.boot.groups.filter(g => g.id !== S.group).map(g => `<option value="${g.id}">${esc(g.name)}</option>`).join('');
+  show(`${back('Back', 'renderMonth')}${headingHelp('h1', 'Hand off this day', 'handoff')}
+    <p>Use this when the family already agreed who takes over. Only that group gets an email.</p>
+    <label for="ho">Who's taking it?</label><select id="ho">${opts}</select>
+    <button class="big"${act('saveHandOff', { id: id })}>Hand it off</button>`, modeTab());
+}
+
+// ---------- cancel for everyone ----------
+// A separate screen, not a quick pop-up, because this takes the event away for every group.
+function cancelEntry(id, backTo) {
+  const bd = backTo === 'openHoliday' ? { id: id } : {};
+  show(`${back('Back', backTo, bd)}${headingHelp('h1', 'Cancel for everyone?', 'cancel')}
+    <p>This takes it off the calendar for every group on it. They each get an email and a note in #xoxo-planning. If Grandma already has her invitation, she gets a short "change of plans" note.</p>
+    <p class="muted">Only want your own group off a kiss? Go back and tap <b>Leave this kiss</b> instead.</p>
+    <label for="cr">Reason (optional, shared with the family)</label><textarea id="cr" placeholder="For example: Grandma isn't feeling well"></textarea>
+    <button class="big danger-big"${act('confirmCancel', { id: id })}>Cancel it for everyone</button>
+    <button${act(backTo, bd)}>Keep it</button>`, S.view === 'holiday' ? null : modeTab());
+}
+function confirmCancel(id) {
+  call('api_cancelEntry', id, S.group, val('cr')).then(() => call('api_bootstrap')).then(b => {
+    S.boot = b; toast('Cancelled for everyone. The groups have been told.'); month('see');
+  });
+}
+
+// ---------- hug or kiss form ----------
+let F = null;
+function openForm(o) {
+  const groupIds = [S.group];
+  call('api_getFormData', o.date || '', groupIds, o.entryId || '').then(d => {
+    const e = d.entry;
+    F = { d: d, entryId: o.entryId || '', mode: e ? (e.hosts.length > 1 ? 'kiss' : 'hug') : o.mode, coming: e ? e.coming : null };
+    const hosts = e ? e.hosts : [S.group];
+    const myGroup = d.groups.find(g => g.id === hosts[0]) || {};
+    const placeType = e ? e.placeType || 'home' : 'home';
+    const partners = d.groups.filter(g => g.id !== S.group).map(g => `<label class="check"><input type="checkbox" class="partner" value="${g.id}" ${hosts.includes(g.id) ? 'checked' : ''} data-change="renderComing"> ${esc(g.name)}</label>`).join('');
+    const title = e ? 'Edit your ' + (F.mode === 'kiss' ? 'kiss' : 'hug') : F.mode === 'kiss' ? '💋 Plan a kiss' : '🤗 Give a hug';
+    show(`${back('Back', 'renderMonth')}${headingHelp('h1', title, F.mode)}<h2>${esc(d.dateLabel)}</h2>
+      ${d.warnings.map(w => `<div class="warn">${esc(w)} You can still save.</div>`).join('')}
+      ${e ? `${labelHelp('Date', 'move', 'dt')}<input type="date" id="dt" min="${esc(S.boot.today)}" value="${esc(d.date)}">
+        <p class="muted">Changing the date or time moves it for everyone on it.</p>` : ''}
+      <label for="t">Time</label><select id="t" data-change="rideNudge">${timeOptions(e ? e.time : d.defaultTime, 9 * 60, 21 * 60)}</select>
+      <div class="${F.mode === 'kiss' ? '' : 'hidden'}"><label>Who's coming with ${esc(groupName(S.group))}?</label>${partners}</div>
+      <label>Where?</label>
+      <label class="check"><input type="radio" name="pt" value="home" ${placeType === 'home' ? 'checked' : ''} data-change="placeUi"> Our home</label>
+      <label class="check"><input type="radio" name="pt" value="restaurant" ${placeType === 'restaurant' ? 'checked' : ''} data-change="placeUi"> A restaurant</label>
+      <label class="check"><input type="radio" name="pt" value="other" ${placeType === 'other' ? 'checked' : ''} data-change="placeUi"> Somewhere else</label>
+      <div id="home-box">${myGroup.address ? `<p class="muted">At ${esc(myGroup.address)}</p>` :
+        `<label for="ha">Your home address</label><input type="text" id="ha" value="${esc(e && e.address || '')}"><label class="check"><input type="checkbox" id="hsave" checked> Save it for next time</label>`}</div>
+      <div id="place-box"><label for="pn">Name</label><input type="text" id="pn" value="${esc(e ? e.placeName : '')}"><label for="pa">Address</label><input type="text" id="pa" value="${esc(e && e.placeType !== 'home' ? e.address : '')}"></div>
+      <p><button class="link"${act('toggle', { target: 'extra' })}>More details (meal, ride, who's coming)</button></p>
+      <div id="extra" class="${e ? '' : 'hidden'}">
+        <label for="meal">Meal (optional)</label><input type="text" id="meal" value="${esc(e ? e.meal : '')}">
+        <label class="check"><input type="checkbox" id="surp" ${e && e.surprise ? 'checked' : ''}> Keep the meal a surprise for Grandma</label>
+        ${d.recentMeals.length ? `<p class="muted">Recent meals: ${d.recentMeals.map(m => esc(m.meal)).join(', ')}</p>` : ''}
+        ${labelHelp("Grandma's ride", 'ride')}
+        <label class="check"><input type="radio" name="ride" value="self" ${!e || e.ride !== 'driver' ? 'checked' : ''} data-change="rideUi"> Grandma drives herself</label>
+        <label class="check"><input type="radio" name="ride" value="driver" ${e && e.ride === 'driver' ? 'checked' : ''} data-change="rideUi"> Someone picks her up</label>
+        <div id="ride-box"><label for="dr">Who's driving?</label><input type="text" id="dr" value="${esc(e ? e.driver : '')}">
+          <label for="pu">Pickup time</label><select id="pu"><option value="">Not set</option>${timeOptions(e ? e.pickup : '', 9 * 60, 21 * 60)}</select></div>
+        <div id="nudge" class="note hidden">It'll be dark by the time dinner ends. Could someone offer Grandma a ride?</div>
+        ${labelHelp("Who's coming?", 'coming')}<div id="coming"></div>
+        <div id="dnotes"></div>
+        ${labelHelp('Invitation theme', 'theme', 'th')}<select id="th">${themeOptions(e ? e.theme : '')}</select>
+        <label for="nt">Notes (optional)</label><textarea id="nt">${esc(e ? e.notes : '')}</textarea>
+      </div>
+      <button class="big"${act('saveForm')}>Save</button>`, F.mode);
+    placeUi(); rideUi(); renderComing(); rideNudge();
+  });
+}
+function placeUi() {
+  const pt = (document.querySelector('input[name=pt]:checked') || {}).value;
+  document.getElementById('home-box').classList.toggle('hidden', pt !== 'home');
+  document.getElementById('place-box').classList.toggle('hidden', pt === 'home');
+}
+function rideUi() {
+  const r = (document.querySelector('input[name=ride]:checked') || {}).value;
+  document.getElementById('ride-box').classList.toggle('hidden', r !== 'driver');
+  rideNudge();
+}
+function rideNudge() {
+  const d = F.d, start = parseTime(val('t'));
+  const r = (document.querySelector('input[name=ride]:checked') || {}).value;
+  const cutoff = String(d.rideNudgeAfter).toLowerCase() === 'sunset' ? d.sunsetMin : (parseTime(d.rideNudgeAfter) ?? d.sunsetMin);
+  const on = r !== 'driver' && start != null && start + d.lengthHours * 60 > cutoff;
+  document.getElementById('nudge').classList.toggle('hidden', !on);
+}
+function hostIds() {
+  // Your group is always a host. In a kiss, the checked groups join it; an unchecked one is taken off.
+  const picked = Array.from(document.querySelectorAll('.partner:checked')).map(c => c.value);
+  const start = F.entryId ? F.d.entry.hosts : [S.group];
+  let ids = start.filter(h => h === S.group || (F.mode === 'kiss' && picked.includes(h)));
+  if (!ids.includes(S.group)) ids.unshift(S.group);
+  if (F.mode === 'kiss') picked.forEach(h => { if (!ids.includes(h)) ids.push(h); });
+  return ids;
+}
+function renderComing() {
+  const names = [];
+  hostIds().forEach(g => (F.d.membersByGroup[g] || []).forEach(n => names.push(n)));
+  const prev = F.coming;
+  const box = document.getElementById('coming');
+  box.innerHTML = names.length ? names.map(n => `<label class="check"><input type="checkbox" class="cm" value="${esc(n)}" ${!prev || prev.includes(n) ? 'checked' : ''} data-change="comingChanged"> ${esc(n)}</label>`).join('')
+    : '<p class="muted">Add your people in Settings, under My group, to check them off here.</p>';
+  F.coming = comingNames();
+  loadNotes();
+}
+function comingNames() { return Array.from(document.querySelectorAll('.cm:checked')).map(c => c.value); }
+function loadNotes() {
+  clearTimeout(loadNotes.t);
+  loadNotes.t = setTimeout(() => {
+    google.script.run.withSuccessHandler(list => {
+      const box = document.getElementById('dnotes'); if (!box || !Array.isArray(list)) return;
+      box.innerHTML = notesForComing(list);
+    }).api_notesFor(comingNames());
+  }, 300);
+}
+function saveForm() {
+  const pt = document.querySelector('input[name=pt]:checked').value;
+  const ride = document.querySelector('input[name=ride]:checked').value;
+  const hosts = hostIds();
+  if (F.mode === 'kiss' && hosts.length < 2) { toast('Pick at least one more group for a kiss.'); return; }
+  const p = {
+    id: F.entryId, actingGroup: S.group, date: F.entryId && val('dt') ? val('dt') : F.d.date, time: val('t'), type: F.d.entry ? F.d.entry.type : 'dinner',
+    title: F.d.entry ? F.d.entry.title : '', hosts: hosts, placeType: pt,
+    placeName: pt === 'home' ? '' : val('pn'), address: pt === 'home' ? val('ha') : val('pa'), saveAddress: checked('hsave'),
+    ride: ride === 'driver' ? 'driver' : 'self', driver: val('dr'), pickup: val('pu'),
+    meal: val('meal'), surprise: checked('surp'), coming: comingNames(), notes: val('nt'), theme: val('th')
+  };
+  const moved = F.entryId && p.date !== F.d.date;
+  call('api_saveEntry', p).then(() => {
+    toast(moved ? 'Moved for everyone. The other groups have been told.' : F.mode === 'kiss' ? 'Saved! Grandma gets a kiss. 💋' : 'Saved! Grandma gets a hug. 🤗');
+    if (moved) { const q = p.date.split('-'); S.y = +q[0]; S.m = +q[1]; }
+    month();
+  });
+}
+
+// ---------- settings ----------
+function settings() {
+  show(`<h1>⚙️ Settings</h1>
+    <button class="big alt" ${act('myGroup')}>👪 My group<small>People, emails, home address, busy dates</small></button>
+    <button class="big alt" ${act('grandmaInfo')}>👵 Grandma info<small>Her away dates, notes and holidays</small></button>
+    <button class="big alt" ${act('planHoliday')}>🎉 Plan a holiday meal<small>One big kiss with a dish sign-up</small></button>
+    <button class="big alt"${act('addGroup')}>➕ Add your group<small>For grandkids starting their own group</small></button>
+    <button class="big alt"${act('pickGroup')}>🔁 Switch group</button>`, 'settings');
+}
+
+let G = null;
+function myGroup() {
+  call('api_getGroup', S.group).then(d => {
+    G = d;
+    const g = d.group;
+    const rem = ['7', '7, 1', '7, 3, 1', '3', '1', 'none'];
+    show(`${back('Settings', 'settings')}<h1>${esc(g.name)}</h1>
+      <label for="gn">Group name</label><input type="text" id="gn" value="${esc(g.name)}">
+      <label for="ga">Home address</label><input type="text" id="ga" value="${esc(g.address)}">
+      <label for="gr">Reminder emails</label><select id="gr">${rem.map(r => `<option value="${r}" ${r === g.reminders ? 'selected' : ''}>${r === 'none' ? 'None (monthly rundown only)' : r + ' days before'}</option>`).join('')}</select>
+      <label class="check"><input type="checkbox" id="grd" ${g.rundown ? 'checked' : ''}> Get the monthly rundown email</label>
+      <label for="gt">Favorite invitation theme</label><select id="gt">${themeOptions(g.theme)}</select>
+      ${headingHelp('h2', 'People', 'reminders')}<p class="muted">Emails get reminders and calendar invites. Kids can be listed without an email.</p>
+      <div id="mem">${d.members.map(memberRow).join('')}</div>
+      <button${act('addPerson')}>+ Add a person</button>
+      <button class="big"${act('saveGroup')}>Save my group</button>
+      ${headingHelp('h2', 'Busy dates', 'busy')}${blackoutList(d.blackouts, 'myGroup')}${blackoutForm(S.group, 'myGroup')}
+      ${headingHelp('h2', 'Dietary notes', 'notes')}${notesBlock(d.notes, d.members.map(m => m.name), S.group, 'myGroup')}`, 'settings');
+  });
+}
+function memberRow(m) {
+  return `<div class="card mrow" data-id="${esc(m.id || '')}"><input type="text" class="mn" placeholder="Name" value="${esc(m.name || '')}">
+    <input type="email" class="me" placeholder="Email (optional)" value="${esc(m.email || '')}" style="margin-top:6px">
+    <label class="check"><input type="checkbox" class="mx" ${m.notices !== false ? 'checked' : ''}> Gets reminders</label>
+    <button class="link"${act('removePerson')}>Remove</button></div>`;
+}
+function readMembers() {
+  return Array.from(document.querySelectorAll('.mrow')).map(r => ({ id: r.dataset.id, name: r.querySelector('.mn').value.trim(), email: r.querySelector('.me').value.trim(), notices: r.querySelector('.mx').checked })).filter(m => m.name);
+}
+function saveGroup() {
+  call('api_saveGroup', { id: S.group, name: val('gn'), address: val('ga'), reminders: val('gr'), rundown: checked('grd'), theme: val('gt'), members: readMembers() })
+    .then(() => call('api_bootstrap')).then(b => { S.boot = b; toast('Saved.'); myGroup(); });
+}
+function blackoutList(list, refresh) {
+  return list.length ? list.map(b => `<div class="card">${esc(b.start)}${b.end !== b.start ? ' to ' + esc(b.end) : ''}${b.note ? ' · ' + esc(b.note) : ''}
+    <button class="link"${act('deleteBlackout', { id: b.id, refresh: refresh })}>Remove</button></div>`).join('') : '<p class="muted">None.</p>';
+}
+function blackoutForm(who, refresh) {
+  return `<div class="card"><div class="row"><div><label for="bs">From</label><input type="date" id="bs"></div><div><label for="be">To</label><input type="date" id="be"></div></div>
+    <label for="bn">Note (optional)</label><input type="text" id="bn">
+    <button${act('saveBlackout', { who: who, refresh: refresh })}>Add busy dates</button></div>`;
+}
+function notesBlock(notes, people, group, refresh) {
+  return `<p class="muted">Only add a note if that person wants it shared. It shows on a hug, kiss or holiday sign-up only when they're coming, and never in Discord.</p>
+    ${notes.map(n => noteLine(n, ` <button class="link"${act('deleteNote', { id: n.id, refresh: refresh })}>Remove</button>`)).join('')}
+    <div class="card"><label for="np">Who is it for?</label><select id="np">${people.map(p => `<option>${esc(p)}</option>`).join('')}</select>
+    ${labelHelp('What kind of note?', 'notes', 'nk')}<select id="nk"><option value="allergy">⚠️ Allergy: it can make them sick</option><option value="avoid">🚫 Avoids: they don't eat it</option><option value="preference" selected>💬 Preference: a like or dislike</option></select>
+    <label for="nn">Note</label><input type="text" id="nn">
+    <button${act('saveNote', { group: group, refresh: refresh })}>Add note</button></div>`;
+}
+
+function addGroup() {
+  show(`${back('Back', S.group ? 'settings' : 'pickGroup')}<h1>Add your group</h1>
+    <label for="ng">Group name</label><input type="text" id="ng" placeholder="For example: Sam & Riley">
+    <label for="na">Home address (optional)</label><input type="text" id="na">
+    <h2>People</h2><div id="mem">${memberRow({})}</div>
+    <button${act('addPerson')}>+ Add a person</button>
+    <button class="big"${act('createGroup')}>Add our group</button>`, 'settings');
+}
+
+function grandmaInfo() {
+  call('api_getGrandma').then(d => {
+    show(`${back('Settings', 'settings')}<h1>👵 Grandma info</h1>
+      ${headingHelp('h2', 'Away dates', 'away')}${blackoutList(d.blackouts, 'grandmaInfo')}${blackoutForm('Grandma', 'grandmaInfo')}
+      ${headingHelp('h2', 'Her dietary notes', 'notes')}${notesBlock(d.notes, ['Grandma'], 'GRANDMA', 'grandmaInfo')}
+      ${headingHelp('h2', 'Holidays, birthdays and anniversaries', 'dates')}
+      ${d.holidays.map(h => `<div class="card">${esc(h.label)} · ${esc(h.name)}</div>`).join('') || '<p class="muted">None listed.</p>'}
+      <div class="card"><label for="hd">Date</label><input type="date" id="hd"><label for="hn">Name</label><input type="text" id="hn">
+      <label for="hk">Kind</label><select id="hk"><option value="holiday">Holiday</option><option value="birthday">Birthday</option><option value="anniversary">Anniversary</option></select>
+      <button${act('addHolidayDate')}>Add</button></div>`, 'settings');
+  });
+}
+
+// planHoliday() starts a new holiday meal. planHoliday(entry) edits one for everyone.
+function planHoliday(e) {
+  const pt = e ? e.placeType || 'home' : 'home';
+  const host = e ? e.hosts[0] : S.group;
+  show(`${e ? back('Back to the sign-up', 'openHoliday', { id: e.id }) : back('Settings', 'settings')}<h1>🎉 ${e ? 'Edit or move ' + esc(e.title || 'the holiday meal') : 'Plan a holiday meal'}</h1>
+    ${e ? '<p class="muted">Changes here apply to everyone. If the date, time or place changes, every group on the sign-up gets an email.</p>' : ''}
+    <label for="ht">Name</label><input type="text" id="ht" placeholder="For example: Easter dinner" value="${esc(e ? e.title : '')}">
+    <label for="hdt">Date</label><input type="date" id="hdt" min="${esc(S.boot.today)}" value="${esc(e ? e.date : '')}">
+    <label for="htm">Time</label><select id="htm">${timeOptions(e ? e.time : S.boot.defaultTime, 9 * 60, 21 * 60)}</select>
+    <label for="hh">Host group</label><select id="hh">${S.boot.groups.map(g => `<option value="${g.id}" ${g.id === host ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select>
+    <label>Where?</label>
+    <label class="check"><input type="radio" name="hpt" value="home" ${pt === 'home' ? 'checked' : ''}> The host's home</label>
+    <label class="check"><input type="radio" name="hpt" value="restaurant" ${pt === 'restaurant' ? 'checked' : ''}> A restaurant</label>
+    <label class="check"><input type="radio" name="hpt" value="other" ${pt === 'other' ? 'checked' : ''}> Somewhere else</label>
+    <label for="hpn">Place name (optional)</label><input type="text" id="hpn" placeholder="For example: Jessica's house" value="${esc(e ? e.placeName : '')}">
+    <label for="hpa">Address (optional)</label><input type="text" id="hpa" value="${esc(e ? e.address : '')}">
+    <label for="hm">What kind of meal? (optional)</label><input type="text" id="hm" placeholder="For example: finger-food potluck" value="${esc(e ? e.meal : '')}">
+    ${e ? `<label for="hnt">Notes (optional)</label><textarea id="hnt">${esc(e.notes || '')}</textarea>
+      <button class="big"${act('saveHoliday', { id: e.id })}>Save for everyone</button>`
+      : `<label for="hneed">What's needed, one per line</label><textarea id="hneed" placeholder="Main dish&#10;Side&#10;Dessert&#10;Drinks"></textarea>
+      <p class="muted">Grandma's plates, napkins and utensils are added for you unless it's at a restaurant.</p>
+      <button class="big"${act('createHoliday')}>Open the sign-up</button>`}`, e ? null : 'settings');
+}
+
+// ---------- holiday sign-up ----------
+function holiday(id) {
+  call('api_getHoliday', id).then(d => {
+    const e = d.entry;
+    S.view = 'holiday'; S.holidayEntry = e;
+    const mine = d.headcounts.find(h => h.group === S.group) || { headcount: '', coming: [] };
+    const people = d.membersByGroup[S.group] || [];
+    const where = e.placeType === 'restaurant' ? (e.placeName || 'A restaurant') : (e.placeName || 'At ' + e.hostNames[0] + "'s");
+    show(`${back('Home', 'home')}${headingHelp('h1', '🎉 ' + esc(e.title || 'Holiday meal'), 'holiday')}
+      <div class="card">${esc(e.dateLabel)} at ${esc(e.time)}<br>${esc(where)}${e.address ? '<br><span class="muted">' + esc(e.address) + '</span>' : ''}${e.meal ? '<br>' + esc(e.meal) : ''}${e.notes ? '<br><span class="muted">' + esc(e.notes) + '</span>' : ''}
+        <div><button${act('editHoliday')}>Edit or move</button><button class="danger"${act('cancelEntry', { id: e.id, back: 'openHoliday' })}>Cancel for everyone</button></div></div>
+      ${notesForComing(d.notes)}
+      <p>Total coming</p><div class="total">${d.total}</div>
+      <p class="muted">${d.headcounts.map(h => esc(h.groupName) + ': ' + h.headcount).join(' · ') || 'No headcounts yet.'}</p>
+      <h2>How many from ${esc(groupName(S.group))}?</h2>
+      <input type="number" id="hc" min="0" max="99" value="${mine.headcount}">
+      ${people.length ? '<label>Who\'s coming?</label>' + people.map(n => `<label class="check"><input type="checkbox" class="hcm" value="${esc(n)}" ${mine.coming.includes(n) ? 'checked' : ''}> ${esc(n)}</label>`).join('') : ''}
+      <button class="primary"${act('saveHeadcount', { id: id })}>Save headcount</button>
+      <h2>Dishes</h2>
+      ${d.dishes.map(x => `<div class="card"><b>${esc(x.dish)}</b>${x.kind ? ' <span class="muted">(' + esc(x.kind) + ')</span>' : ''}${x.note ? '<br><span class="muted">' + esc(x.note) + '</span>' : ''}<br>
+        ${x.group ? esc(x.groupName) + (x.group === S.group ? ` <button class="link"${act('claimDish', { dish: x.id, id: id, release: true })}>Let it go</button>` : '')
+                  : `<button class="primary"${act('claimDish', { dish: x.id, id: id, release: false })}>We'll bring it</button>`}</div>`).join('') || '<p class="muted">No dishes yet.</p>'}
+      <div class="card"><label for="dn">Add a dish you're bringing</label><input type="text" id="dn">
+        <label for="dk">Kind</label><select id="dk"><option value="">Pick one</option><option>main</option><option>side</option><option>dessert</option><option>sweet</option><option>savory</option><option>drinks</option><option>supplies</option></select>
+        <label for="dnn">Short note (optional)</label><input type="text" id="dnn" placeholder="For example: nut-free">
+        <button${act('addDish', { id: id })}>Add dish</button></div>`);
+  });
+}
+
+// ---------- saving from buttons ----------
+function saveHandOff(id) { call('api_handOff', id, S.group, val('ho')).then(() => { toast('Handed off.'); month(); }); }
+function createGroup() {
+  call('api_addGroup', { name: val('ng'), address: val('na'), members: readMembers() })
+    .then(r => call('api_bootstrap').then(b => { S.boot = b; toast('Welcome!'); setGroup(r.id); }));
+}
+function addHolidayDate() {
+  call('api_addHoliday', { date: val('hd'), name: val('hn'), kind: val('hk') }).then(() => { toast('Added.'); grandmaInfo(); });
+}
+function createHoliday() {
+  call('api_createHoliday', {
+    actingGroup: S.group, title: val('ht'), date: val('hdt'), time: val('htm'), host: val('hh'),
+    placeType: document.querySelector('input[name=hpt]:checked').value, placeName: val('hpn'), address: val('hpa'),
+    meal: val('hm'), needed: document.getElementById('hneed').value
+  }).then(r => call('api_bootstrap').then(b => { S.boot = b; holiday(r.id); }));
+}
+function saveHoliday(id) {
+  call('api_updateHoliday', {
+    id: id, actingGroup: S.group, title: val('ht'), date: val('hdt'), time: val('htm'), host: val('hh'),
+    placeType: document.querySelector('input[name=hpt]:checked').value, placeName: val('hpn'), address: val('hpa'),
+    meal: val('hm'), notes: val('hnt')
+  }).then(() => call('api_bootstrap')).then(b => { S.boot = b; toast('Saved for everyone.'); holiday(id); });
+}
+function saveHeadcount(id) {
+  const coming = Array.from(document.querySelectorAll('.hcm:checked')).map(c => c.value);
+  call('api_saveHeadcount', id, S.group, val('hc'), coming).then(() => { toast('Saved.'); holiday(id); });
+}
+
+// ---------- events ----------
+// Every button names its action with data-act, and every field that reacts to
+// a change names it with data-change. These two listeners look the name up
+// here, so no code lives in the HTML. d is the element's data-* values (strings).
+const ACTIONS = {
+  // screens
+  home: () => { if (!S.boot) return; S.group ? home() : pickGroup(); },
+  settings: () => settings(), tip: d => openTip(d.tip), closeTip: () => closeTip(),
+  pickGroup: () => pickGroup(), addGroup: () => addGroup(),
+  myGroup: () => myGroup(), grandmaInfo: () => grandmaInfo(), planHoliday: () => planHoliday(),
+  renderMonth: () => renderMonth(),
+  month: d => month(d.mode),
+  shiftMonth: d => month(null, Number(d.delta)),
+  dayView: d => dayView(d.date),
+  openHoliday: d => holiday(d.id),
+  cancelEntry: d => cancelEntry(d.id, d.back),
+  confirmCancel: d => confirmCancel(d.id),
+  editHoliday: () => planHoliday(S.holidayEntry),
+  saveHoliday: d => saveHoliday(d.id),
+  setGroup: d => setGroup(d.id),
+  // hugs and kisses
+  openForm: d => openForm({ date: d.date, mode: d.mode, entryId: d.entry }),
+  saveForm: () => saveForm(),
+  join: d => join(d.id),
+  drop: d => drop(d.id, d.many === 'true'),
+  handOff: d => handOff(d.id),
+  saveHandOff: d => saveHandOff(d.id),
+  toggle: d => document.getElementById(d.target).classList.toggle('hidden'),
+  placeUi: () => placeUi(), rideUi: () => rideUi(), rideNudge: () => rideNudge(), renderComing: () => renderComing(),
+  comingChanged: () => { F.coming = comingNames(); loadNotes(); },
+  // groups, busy dates and notes
+  addPerson: () => document.getElementById('mem').insertAdjacentHTML('beforeend', memberRow({})),
+  removePerson: (d, el) => el.closest('.mrow').remove(),
+  saveGroup: () => saveGroup(),
+  createGroup: () => createGroup(),
+  deleteBlackout: d => call('api_deleteBlackout', d.id).then(() => ACTIONS[d.refresh]()),
+  saveBlackout: d => call('api_saveBlackout', { who: d.who, start: val('bs'), end: val('be'), note: val('bn') })
+    .then(() => { toast('Added.'); ACTIONS[d.refresh](); }),
+  deleteNote: d => call('api_deleteNote', d.id).then(() => ACTIONS[d.refresh]()),
+  saveNote: d => call('api_saveNote', { person: val('np'), group: d.group, kind: val('nk'), note: val('nn') })
+    .then(() => { toast('Saved.'); ACTIONS[d.refresh](); }),
+  addHolidayDate: () => addHolidayDate(),
+  // holiday sign-up
+  createHoliday: () => createHoliday(),
+  saveHeadcount: d => saveHeadcount(d.id),
+  claimDish: d => call('api_claimDish', d.dish, S.group, d.release === 'true').then(() => holiday(d.id)),
+  addDish: d => call('api_addDish', d.id, S.group, val('dn'), val('dk'), val('dnn'))
+    .then(() => { toast('Added.'); holiday(d.id); })
+};
+function runAction(name, el) {
+  const fn = ACTIONS[name];
+  if (fn) fn(el.dataset, el);
+  else console.warn('No action named', name);
+}
+document.addEventListener('click', ev => {
+  if (ev.target.id === 'tip') { closeTip(); return; }  // a tap outside the tip sheet closes it
+  const el = ev.target.closest('[data-act]');
+  if (el) runAction(el.dataset.act, el);
+});
+document.addEventListener('keydown', ev => {
+  if (ev.key === 'Escape' && !document.getElementById('tip').classList.contains('hidden')) closeTip();
+});
+document.addEventListener('change', ev => {
+  const el = ev.target.closest('[data-change]');
+  if (el) runAction(el.dataset.change, el);
+});
+</script>

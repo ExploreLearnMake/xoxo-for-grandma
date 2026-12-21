@@ -1,0 +1,34 @@
+<!DOCTYPE html>
+<html>
+<head>
+<base target="_top">
+<meta charset="utf-8">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@200..800&display=swap" rel="stylesheet">
+<?!= include('Stylesheet'); ?>
+</head>
+<body>
+<header id="appbar">
+  <button type="button" class="brand" data-act="home" aria-label="XOXO for Grandma, go to the home page">💌 XOXO for Grandma</button>
+  <button type="button" class="help" data-act="tip" data-tip="app" aria-label="What is this app?">?</button>
+</header>
+<main id="app"><p>Loading…</p></main>
+<nav id="tabbar" class="hidden" aria-label="Main">
+  <button type="button" data-act="month" data-mode="hug" data-tab="hug"><span class="ico" aria-hidden="true">🤗</span>Hug</button>
+  <button type="button" data-act="month" data-mode="kiss" data-tab="kiss"><span class="ico" aria-hidden="true">💋</span>Kiss</button>
+  <button type="button" data-act="month" data-mode="see" data-tab="calendar"><span class="ico" aria-hidden="true">🗓️</span>Calendar</button>
+  <button type="button" data-act="settings" data-tab="settings"><span class="ico" aria-hidden="true">⚙️</span>Settings</button>
+</nav>
+<div id="tip" class="hidden" role="dialog" aria-modal="true" aria-labelledby="tip-title">
+  <div class="sheet">
+    <h3 id="tip-title"></h3>
+    <div id="tip-body"></div>
+    <button type="button" class="primary" data-act="closeTip">Got it</button>
+  </div>
+</div>
+<div id="busy">💌 One moment…</div>
+<div id="toast"></div>
+<?!= include('JavaScript'); ?>
+</body>
+</html>

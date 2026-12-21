@@ -1,0 +1,160 @@
+<style>
+  /* ELM design system (ExploreLearnMake/ELM-Design-System, design-schema.md).
+     Light theme: forest-and-metal. Dark theme: bioluminescent forest.
+     The theme follows the phone or computer setting. */
+  :root {
+    --background: #F5EEE0;  /* Cream */
+    --surface: #FFFDF8;     /* cards and inputs, a step lighter than Cream */
+    --text: #211C16;        /* Ink */
+    --primary: #34503A;     /* Forest */
+    --secondary: #6B4A32;   /* Bark */
+    --accent: #C17F3E;      /* Copper: buttons, always with Ink text */
+    --accent-hover: #8CB6A9;/* Verdigris Patina, with an Ink border */
+    --on-accent: #211C16;
+    --tertiary: #3F6644;    /* Leaf Dark */
+    --success: #34503A;
+    --warning: #8A4200;     /* Rust */
+    --error: #B3261E;
+    --line: rgba(107, 74, 50, .35);
+    /* Type: about a 1.25 scale on an 18px body (larger than usual for easy reading) */
+    --font: "Atkinson Hyperlegible Next", "Segoe UI", Roboto, Arial, sans-serif;
+    --fs-h1: 35px; --fs-h2: 28px; --fs-h3: 22px; --fs-body: 18px; --fs-small: 15px;
+    /* Spacing */
+    --space-xs: 4px; --space-sm: 8px; --space-md: 16px; --space-lg: 24px; --space-xl: 32px;
+    --radius: 12px;
+    --tabbar-h: 68px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --background: #13111C;  /* Midnight Violet */
+      --surface: #1D1A29;
+      --text: #EDEFEC;        /* Off-white */
+      --primary: #FF8C75;     /* Coral */
+      --secondary: #9685A3;   /* Ash Violet */
+      --accent: #3FB6D6;      /* Bio Cyan */
+      --accent-hover: #3FB6D6;
+      --on-accent: #13111C;
+      --accent-detail: #FF3D8A; /* Magenta: borders and glow only */
+      --tertiary: #C9D6F2;    /* Holo Lavender-Ice */
+      --success: #4ADE80;
+      --warning: #F7C948;
+      --error: #FF3B3B;
+      --line: rgba(150, 133, 163, .45);
+    }
+  }
+
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: var(--font); font-size: var(--fs-body); line-height: 1.45; color: var(--text); background: var(--background); }
+  /* Room at the bottom so the tab bar never covers the last button */
+  main { max-width: 560px; margin: 0 auto; padding: var(--space-sm) var(--space-md) calc(var(--tabbar-h) + var(--space-xl) + env(safe-area-inset-bottom)); }
+  h1 { font-size: var(--fs-h1); font-weight: 700; margin: var(--space-sm) 0 var(--space-xs); color: var(--primary); line-height: 1.15; }
+  h2 { font-size: var(--fs-h2); font-weight: 700; margin: var(--space-md) 0 var(--space-sm); line-height: 1.2; }
+  h3 { font-size: var(--fs-h3); font-weight: 600; margin: var(--space-md) 0 var(--space-xs); }
+  .muted { color: var(--secondary); font-size: var(--fs-small); font-weight: 500; }
+
+  /* Buttons. Emojis sit on Copper (light) or Bio Cyan (dark), never pink. */
+  button, .btn { font-family: inherit; font-size: var(--fs-body); font-weight: 600; border-radius: var(--radius); border: 2px solid var(--secondary); background: var(--surface); color: var(--text); padding: 10px 16px; cursor: pointer; margin: var(--space-xs) var(--space-sm) var(--space-xs) 0; min-height: 44px; }
+  button:hover { background: var(--accent-hover); border-color: var(--text); color: var(--on-accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  button.danger { border-color: var(--error); color: var(--error); }
+  button.danger:hover { background: var(--error); color: var(--surface); }
+  button.link { border: 0; background: none; color: var(--text); text-decoration: underline; text-underline-offset: 3px; padding: var(--space-xs); min-height: 0; font-weight: 500; }
+  button.link:hover { background: none; color: var(--primary); }
+  .big { display: block; width: 100%; text-align: left; border: 2px solid var(--accent); border-radius: 18px; padding: 20px; margin: var(--space-md) 0; background: var(--accent); color: var(--on-accent); font-size: 24px; font-weight: 700; }
+  .big small { display: block; font-size: 16px; font-weight: 500; margin-top: var(--space-xs); }
+  .big.danger-big { background: var(--surface); color: var(--error); border-color: var(--error); text-align: center; }
+  .big.danger-big:hover { background: var(--error); color: var(--surface); border-color: var(--error); }
+  .big.alt { background: var(--surface); color: var(--text); border-color: var(--secondary); }
+  .big.holiday { background: var(--surface); color: var(--text); border: 2px solid var(--primary); border-left-width: 8px; }
+  .big:hover, .big.alt:hover, .big.holiday:hover { background: var(--accent-hover); border-color: var(--text); color: var(--on-accent); }
+  /* Focus: solid 2px ring in the text color, offset 2px. Disabled: 40% and not-allowed. */
+  :focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+  button:disabled, input:disabled, select:disabled { opacity: .4; cursor: not-allowed; }
+
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 14px var(--space-md); margin: 10px 0; }
+  label { display: block; margin: 12px 0 var(--space-xs); font-weight: 600; }
+  input[type=text], input[type=email], input[type=date], input[type=number], select, textarea { width: 100%; font-family: inherit; font-size: var(--fs-body); padding: 10px; border: 2px solid var(--line); border-radius: 10px; background: var(--surface); color: var(--text); }
+  input:focus, select:focus, textarea:focus { border-color: var(--text); }
+  textarea { min-height: 70px; }
+  .check { display: flex; align-items: center; gap: 10px; font-weight: 400; margin: var(--space-sm) 0; }
+  .check input { width: 24px; height: 24px; accent-color: var(--primary); }
+
+  /* Month list */
+  .day { display: flex; gap: 12px; width: 100%; text-align: left; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; margin: 6px 0; font-size: 17px; font-weight: 400; color: var(--text); }
+  .day .date { min-width: 92px; font-weight: 700; }
+  .day.sunday { border-left: 6px solid var(--primary); }
+  .day.sunday .date { color: var(--primary); }
+  .day.past { opacity: .55; }
+  .day:hover .date, .day:hover .muted { color: var(--on-accent); }
+  /* Chips always carry words; color only adds to them */
+  .chip { display: inline-block; border-radius: 999px; padding: 2px 10px; margin: 2px var(--space-xs) 2px 0; font-size: var(--fs-small); font-weight: 500; background: transparent; color: var(--text); border: 1.5px solid var(--primary); }
+  .chip.backup { border-style: dashed; border-color: var(--secondary); }
+  .chip.open { border-color: var(--warning); color: var(--warning); }
+  .chip.away::before { content: "✈ "; }
+  .chip.away { border-color: var(--secondary); color: var(--secondary); }
+  .chip.holiday::before { content: "★ "; }
+  .chip.holiday { border-color: var(--tertiary); }
+  .chip.mine { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 700; }
+
+  /* Notices: tinted background, full-strength border and icon */
+  .warn, .note { position: relative; border-left: 4px solid; padding: var(--space-sm) 12px var(--space-sm) 40px; border-radius: 8px; margin: var(--space-sm) 0; font-size: 16px; }
+  .warn { border-color: var(--warning); background: color-mix(in srgb, var(--warning) 12%, var(--surface)); }
+  .warn::before { content: "⚠"; position: absolute; left: 12px; color: var(--warning); font-weight: 700; }
+  .note { border-color: var(--tertiary); background: color-mix(in srgb, var(--tertiary) 12%, var(--surface)); }
+  .note::before { content: "ℹ"; position: absolute; left: 14px; color: var(--tertiary); font-weight: 700; }
+
+  .row { display: flex; gap: var(--space-sm); align-items: center; }
+  .row > * { flex: 1; }
+  .top { display: flex; justify-content: space-between; align-items: center; }
+  .total { font-size: 40px; font-weight: 800; color: var(--primary); }
+  #toast { position: fixed; left: 50%; bottom: calc(var(--tabbar-h) + 16px + env(safe-area-inset-bottom)); transform: translateX(-50%); background: var(--text); color: var(--background); padding: 12px 18px; border-radius: var(--radius); font-size: 17px; display: none; max-width: 90%; z-index: 10; }
+  #busy { position: fixed; inset: 0; background: color-mix(in srgb, var(--background) 70%, transparent); display: none; align-items: center; justify-content: center; font-size: 22px; z-index: 9; }
+  .hidden { display: none !important; }
+
+  /* App bar: the app's name is the way home */
+  #appbar { position: sticky; top: 0; z-index: 5; display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); max-width: 560px; margin: 0 auto; padding: var(--space-xs) var(--space-md); padding-top: calc(var(--space-xs) + env(safe-area-inset-top)); background: var(--background); border-bottom: 1px solid var(--line); }
+  #appbar .brand { border: 0; background: none; margin: 0; padding: var(--space-sm) 0; font-size: 20px; font-weight: 700; color: var(--primary); text-align: left; }
+  #appbar .brand:hover { background: none; color: var(--primary); text-decoration: underline; }
+
+  /* Bottom tab bar, always on screen, like a phone app */
+  #tabbar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 6; display: flex; justify-content: center; background: var(--surface); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); box-shadow: 0 -2px 10px rgba(0, 0, 0, .08); }
+  #tabbar button { flex: 1; max-width: 140px; min-height: var(--tabbar-h); margin: 0; border: 0; border-radius: 0; background: none; color: var(--secondary); font-size: var(--fs-small); font-weight: 600; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; padding: 6px 4px; border-top: 4px solid transparent; }
+  #tabbar .ico { font-size: 26px; line-height: 1; }
+  #tabbar button:hover { background: color-mix(in srgb, var(--accent-hover) 30%, var(--surface)); color: var(--text); }
+  /* The current tab: bold text and a bar on top, not color alone */
+  #tabbar button[aria-current="page"] { color: var(--text); font-weight: 800; border-top-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--surface)); }
+
+  /* Help buttons and tips */
+  .hrow { display: flex; align-items: center; gap: var(--space-sm); }
+  .hrow > h1, .hrow > h2, .hrow > h3, .hrow > label { margin-right: 0; }
+  button.help, .help-sample { flex: none; width: 32px; height: 32px; min-height: 32px; padding: 0; margin: 0; border-radius: 50%; border: 2px solid var(--secondary); background: var(--surface); color: var(--text); font-size: 17px; font-weight: 800; line-height: 1; display: inline-flex; align-items: center; justify-content: center; }
+  .help-sample { width: 24px; height: 24px; min-height: 24px; font-size: 14px; vertical-align: middle; }
+  /* A bigger tap area than the circle shows */
+  button.help { position: relative; }
+  button.help::after { content: ""; position: absolute; inset: -8px; }
+  #tip { position: fixed; inset: 0; z-index: 20; background: rgba(0, 0, 0, .45); display: flex; align-items: flex-end; justify-content: center; }
+  #tip .sheet { background: var(--surface); color: var(--text); width: 100%; max-width: 560px; max-height: 80vh; overflow-y: auto; border-radius: 20px 20px 0 0; padding: var(--space-lg) var(--space-lg) calc(var(--space-lg) + env(safe-area-inset-bottom)); }
+  #tip h3 { margin-top: 0; color: var(--primary); }
+  #tip p { margin: 0 0 var(--space-sm); }
+  #tip .primary { width: 100%; margin: var(--space-md) 0 0; }
+
+  /* First-page description */
+  .intro { background: var(--surface); border: 1px solid var(--line); border-left: 6px solid var(--accent); border-radius: 16px; padding: var(--space-md); margin: var(--space-md) 0; }
+  .intro h1 { font-size: var(--fs-h3); margin-top: 0; }
+  .intro p { margin: var(--space-sm) 0 0; }
+  ul.how { padding-left: 22px; margin: var(--space-sm) 0; }
+  ul.how li { margin: var(--space-xs) 0; }
+
+  /* Dietary notes: every note carries its kind in words and an icon.
+     An allergy gets the strongest look and comes first. */
+  .dnotes { margin: var(--space-md) 0; }
+  .dnotes h3 { margin: 0; }
+  .dnote { border: 1px solid var(--line); border-left: 6px solid var(--secondary); border-radius: 10px; padding: var(--space-sm) 12px; margin: var(--space-sm) 0; background: var(--surface); font-size: 17px; }
+  .dnote .kind { display: inline-block; font-size: var(--fs-small); font-weight: 800; text-transform: uppercase; letter-spacing: .04em; border-radius: 999px; padding: 1px 8px; margin-right: var(--space-xs); border: 1.5px solid currentColor; }
+  .dnote.k-allergy { border-color: var(--error); border-width: 2px 2px 2px 8px; background: color-mix(in srgb, var(--error) 10%, var(--surface)); }
+  .dnote.k-allergy .kind { color: var(--error); }
+  .dnote.k-avoid { border-left-color: var(--warning); }
+  .dnote.k-avoid .kind { color: var(--warning); }
+  .dnote.k-preference .kind { color: var(--secondary); }
+  .allergy-step { border-left: 4px solid var(--error); padding: var(--space-xs) 0 var(--space-xs) 12px; margin: var(--space-sm) 0; font-size: 16px; }
+</style>
