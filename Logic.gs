@@ -422,6 +422,7 @@ var XOXO = XOXO || {};
     if (String(e.ride || '').toLowerCase() === 'driver' && e.driver) {
       lines.push({ name: 'Your ride', value: e.driver + ' will pick you up' + (e.pickupMin !== null && e.pickupMin !== undefined ? ' at ' + X.formatTime(e.pickupMin) : '') + '.' });
     }
+    if (e.guestName) lines.push({ name: 'Bring a friend', value: e.guestName + ' is welcome to come too. Just let ' + hosts + ' know.' });
     if (isHoliday && e.grandmaSupplies) lines.push({ name: 'You bring', value: 'Plates, napkins and utensils. Thank you!' });
     var mapUrl = (e.placeType === 'restaurant' && e.address)
       ? 'https://www.google.com/maps/search/?api=1&query=' + encodeURIComponent((e.placeName ? e.placeName + ' ' : '') + e.address)

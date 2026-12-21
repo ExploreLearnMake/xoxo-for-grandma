@@ -20,7 +20,7 @@ const TABS = {
 const COLS = {
   groups: { id: 'Group ID', name: 'Group name', kind: 'Kind', backup: 'Default backup', reminders: 'Reminder days before', rundown: 'Monthly rundown', address: 'Home address', theme: 'Favorite theme', active: 'Active' },
   members: { id: 'Member ID', name: 'Name', group: 'Group ID', email: 'Email', notices: 'Gets notices' },
-  entries: { id: 'Entry ID', date: 'Date', time: 'Start time', type: 'Type', title: 'Title', hosts: 'Host groups', kind: 'Kind', status: 'Status', placeType: 'Place type', placeName: 'Place name', address: 'Address', ride: 'Ride', driver: 'Driver', pickup: 'Pickup time', meal: 'Meal', surprise: 'Meal is a surprise', coming: "Who's coming", notes: 'Notes', theme: 'Invitation theme', eventId: 'Calendar event ID', createdBy: 'Created by', updated: 'Updated at', cardSent: 'Grandma card sent' },
+  entries: { id: 'Entry ID', date: 'Date', time: 'Start time', type: 'Type', title: 'Title', hosts: 'Host groups', kind: 'Kind', status: 'Status', placeType: 'Place type', placeName: 'Place name', address: 'Address', ride: 'Ride', driver: 'Driver', pickup: 'Pickup time', meal: 'Meal', surprise: 'Meal is a surprise', coming: "Who's coming", notes: 'Notes', theme: 'Invitation theme', eventId: 'Calendar event ID', createdBy: 'Created by', updated: 'Updated at', cardSent: 'Grandma card sent', guestWelcome: "Grandma's guest welcome" },
   blackouts: { id: 'Blackout ID', who: 'Who', start: 'Start', end: 'End', note: 'Note', source: 'Source' },
   notes: { id: 'Note ID', person: 'Person', group: 'Group ID', note: 'Note', kind: 'Kind', updated: 'Updated' },
   holidays: { date: 'Date', name: 'Name', kind: 'Kind', handling: 'Handling', source: 'Source' },
@@ -37,6 +37,7 @@ const SETTING_DEFAULTS = [
   ['Weeks to plan ahead', '8', 'How far ahead backup Sundays are added.'],
   ['Rundown day of month', '25', 'The monthly rundown for next month goes out on this day.'],
   ["Grandma's email", '', 'Used only if her cards by email are on.'],
+  ["Grandma's guest", '', 'A friend Grandma may bring (their first name). Groups tick a box on a hug, kiss or holiday meal to tell Grandma she is welcome. Leave blank to hide the box.'],
   ["Grandma's Discord user ID", '', 'Her Discord user ID (a long number), so her phone gets notified.'],
   ["Grandma's monthly card", 'on', 'Her card with the month\'s lineup, sent with the rundown.'],
   ["Grandma's per-dinner card", 'on', 'Her invitation before each hug or kiss.'],
@@ -143,6 +144,12 @@ function include(name) {
   return HtmlService.createHtmlOutputFromFile(name).getContent();
 }
 
+/** The name of Grandma's guest when this entry says she's welcome, otherwise ''. */
+function guestWelcome_(e) {
+  const name = String(settings_()["Grandma's guest"] || '').trim();
+  return name && e && yes_(e.guestWelcome) ? name : '';
+}
+
 /** The backup groups named in Settings that exist and are active. */
 function backupGroups_(s, groups) {
   const ids = Array.isArray(groups) ? groups.map(g => g.id) : Object.keys(groups);
@@ -186,6 +193,7 @@ function api_bootstrap() {
       today: today,
       groups: groups.map(g => ({ id: g.id, name: g.name, kind: g.kind })),
       backupGroups: backupGroups_(s, groups),
+      grandmaGuest: s["Grandma's guest"] || '',
       defaultTime: s['Default time'] || '4:00 PM',
       themes: Object.keys(XOXO.THEMES).map(k => ({ key: k, label: XOXO.THEMES[k].label, emoji: XOXO.THEMES[k].emoji })),
       holidays: upcoming,
@@ -297,7 +305,7 @@ function api_saveEntry(p) {
       ride: p.ride === 'driver' ? 'driver' : 'Grandma drives herself',
       driver: p.ride === 'driver' ? clean_(p.driver) : '',
       pickup: p.ride === 'driver' && XOXO.parseTime(p.pickup) !== null ? XOXO.formatTime(XOXO.parseTime(p.pickup)) : '',
-      meal: clean_(p.meal), surprise: p.surprise ? 'yes' : 'no',
+      meal: clean_(p.meal), surprise: p.surprise ? 'yes' : 'no', guestWelcome: p.guestWelcome ? 'yes' : 'no',
       coming: (p.coming || []).map(clean_).filter(String).join(', '),
       notes: clean_(p.notes), theme: clean_(p.theme) || groups[hosts[0]].theme || '',
       updated: nowText_()
@@ -402,7 +410,7 @@ function api_updateHoliday(p) {
     const upd = {
       title: title, date: p.date, time: XOXO.formatTime(time), hosts: p.host, placeType: placeType,
       placeName: clean_(p.placeName), address: clean_(p.address) || (placeType === 'home' ? groups[p.host].address || '' : ''),
-      meal: clean_(p.meal), notes: clean_(p.notes), updated: nowText_()
+      meal: clean_(p.meal), notes: clean_(p.notes), guestWelcome: p.guestWelcome ? 'yes' : 'no', updated: nowText_()
     };
     if (before.date !== p.date) upd.cardSent = '';
     updateRow_('entries', e._row, upd);
@@ -480,7 +488,7 @@ function api_dropEntry(id, groupId) {
     const ent = { date: e.date, type: e.type, status: e.status, hosts: XOXO.splitList(e.hosts) };
     const res = XOXO.afterDrop(ent, groupId, blackoutsPlain_(), backupGroups_(s, groups));
     const upd = { status: res.status, hosts: res.hosts.join(', '), kind: XOXO.kindFor(res.hosts, e.type), updated: nowText_() };
-    if (res.status === 'backup') Object.assign(upd, { time: s['Default time'] || '4:00 PM', placeType: 'home', placeName: '', address: '', meal: '', surprise: 'no', notes: '', coming: '', ride: 'Grandma drives herself', driver: '', pickup: '', theme: '' });
+    if (res.status === 'backup') Object.assign(upd, { time: s['Default time'] || '4:00 PM', placeType: 'home', placeName: '', address: '', meal: '', surprise: 'no', guestWelcome: 'no', notes: '', coming: '', ride: 'Grandma drives herself', driver: '', pickup: '', theme: '' });
     updateRow_('entries', e._row, upd);
     const after = findEntry_(id);
     syncCalendar_(after);
@@ -672,7 +680,7 @@ function api_createHoliday(p) {
       hosts: p.host, kind: 'kiss', status: 'claimed', placeType: placeType,
       placeName: clean_(p.placeName), address: clean_(p.address) || (placeType === 'home' ? groups[p.host].address || '' : ''),
       ride: 'Grandma drives herself', meal: clean_(p.meal), surprise: 'no', notes: clean_(p.notes),
-      theme: 'holiday', createdBy: groups[p.actingGroup] ? groups[p.actingGroup].name : '', updated: nowText_()
+      guestWelcome: p.guestWelcome ? 'yes' : 'no', theme: 'holiday', createdBy: groups[p.actingGroup] ? groups[p.actingGroup].name : '', updated: nowText_()
     });
     // What the host needs, one sign-up slot per line.
     String(p.needed || '').split('\n').map(clean_).filter(String).forEach(line => {
@@ -938,6 +946,7 @@ function syncCalendar_(e) {
       e.meal ? 'Meal: ' + e.meal + (yes_(e.surprise) ? ' (a surprise for Grandma)' : '') : '',
       e.ride === 'driver' && e.driver ? 'Ride: ' + e.driver + (e.pickup ? ' picks Grandma up at ' + e.pickup : '') : '',
       e.notes ? 'Notes: ' + e.notes : '',
+      guestWelcome_(e) ? guestWelcome_(e) + ' is welcome to come.' : '',
       '',
       'Change or drop it here: ' + appLink_()
     ].filter((l, i, a) => l !== '' || (i > 0 && a[i - 1] !== '')).join('\n');
@@ -985,7 +994,8 @@ function cardData_(e, groups) {
     hostNames: XOXO.splitList(e.hosts).map(h => groups[h] ? groups[h].name : h),
     placeType: e.placeType, placeName: e.placeName, address: e.address,
     ride: e.ride, driver: e.driver, pickupMin: XOXO.parseTime(e.pickup),
-    meal: e.meal, surprise: e.surprise, holidayName: e.title, grandmaSupplies: supplies
+    meal: e.meal, surprise: e.surprise, holidayName: e.title, grandmaSupplies: supplies,
+    guestName: guestWelcome_(e)
   };
 }
 
@@ -1015,7 +1025,8 @@ function grandmaChangeIfNeeded_(before, after, groups) {
   if (!before || !before.cardSent) return;
   const s = settings_();
   if (!yes_(s["Grandma's cards in Discord"], true)) return;
-  const changed = ['date', 'time', 'hosts', 'status', 'placeName', 'address', 'placeType'].some(k => String(before[k] || '') !== String(after[k] || ''));
+  const changed = ['date', 'time', 'hosts', 'status', 'placeName', 'address', 'placeType'].some(k => String(before[k] || '') !== String(after[k] || ''))
+    || guestWelcome_(before) !== guestWelcome_(after);
   if (!changed) return;
   let text;
   if (after.status === 'cancelled' || after.status === 'open') {
@@ -1049,7 +1060,8 @@ function entryDetailsHtml_(e, groups) {
     ['Where', [e.placeName, e.address].filter(String).join(', ') || 'Not set yet'],
     ['Ride', e.ride === 'driver' && e.driver ? e.driver + (e.pickup ? ' picks Grandma up at ' + e.pickup : '') : 'Grandma drives herself'],
     e.meal ? ['Meal', e.meal + (yes_(e.surprise) ? ' (a surprise for Grandma)' : '')] : null,
-    e.notes ? ['Notes', e.notes] : null
+    e.notes ? ['Notes', e.notes] : null,
+    guestWelcome_(e) ? ['Guest', guestWelcome_(e) + ' is welcome to come'] : null
   ].filter(Boolean);
   return '<table cellpadding="4">' + rows.map(r => '<tr><td><b>' + esc_(r[0]) + '</b></td><td>' + esc_(r[1]) + '</td></tr>').join('') + '</table>';
 }
@@ -1067,7 +1079,7 @@ function sendRundown_(y, m, groups, s) {
     const ce = clientEntry_(e, groups);
     if (e.status === 'open') return { date: e.date, text: 'Open, nobody has it yet. Can you give this hug?' };
     if (e.status === 'backup') return { date: e.date, text: ce.hostNames.join(' + ') + ' (backup). Want to give this hug? Claim it.' };
-    return { date: e.date, text: ce.label + ', ' + placeForPost_(e, groups) + (e.meal && !yes_(e.surprise) ? '. Meal: ' + e.meal : '') };
+    return { date: e.date, text: ce.label + ', ' + placeForPost_(e, groups) + (e.meal && !yes_(e.surprise) ? '. Meal: ' + e.meal : '') + (guestWelcome_(e) ? '. ' + guestWelcome_(e) + ' is welcome' : '') };
   });
   let html = '<h2>' + esc_(APP_NAME) + ': ' + esc_(label) + '</h2><ul>' +
     (lines.length ? lines.map(l => '<li><b>' + esc_(XOXO.shortDate(l.date)) + '</b>: ' + esc_(l.text) + '</li>').join('') : '<li>Nothing planned yet.</li>') + '</ul>';
@@ -1301,7 +1313,11 @@ function ensureTabs_() {
     const want = Object.keys(COLS[tab]).map(k => COLS[tab][k]);
     if (!sh) { sh = ss.insertSheet(TABS[tab]); sh.getRange(1, 1, 1, want.length).setValues([want]).setFontWeight('bold'); sh.setFrozenRows(1); return; }
     const have = sh.getLastColumn() ? sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(String) : [];
-    want.filter(w => have.indexOf(w) === -1).forEach(w => { sh.getRange(1, sh.getLastColumn() + 1).setValue(w).setFontWeight('bold'); });
+    want.filter(w => have.indexOf(w) === -1).forEach(w => {
+      // A new column needs room: Sheets refuses a cell past the last column of the grid.
+      if (sh.getLastColumn() >= sh.getMaxColumns()) sh.insertColumnsAfter(sh.getMaxColumns(), 1);
+      sh.getRange(1, sh.getLastColumn() + 1).setValue(w).setFontWeight('bold');
+    });
   });
   let st = ss.getSheetByName(TABS.settings);
   if (!st) { st = ss.insertSheet(TABS.settings); st.getRange(1, 1, 1, 3).setValues([['Setting', 'Value', 'What it does']]).setFontWeight('bold'); }
@@ -1387,7 +1403,7 @@ function clientEntry_(e, groups) {
     kind: e.kind || XOXO.kindFor(hosts, e.type), status: e.status, label: label,
     placeType: e.placeType, placeName: e.placeName, address: e.address,
     ride: e.ride, driver: e.driver, pickup: e.pickup, meal: e.meal, surprise: yes_(e.surprise),
-    coming: XOXO.splitList(e.coming), notes: e.notes, theme: e.theme
+    coming: XOXO.splitList(e.coming), notes: e.notes, theme: e.theme, guestWelcome: yes_(e.guestWelcome)
   };
 }
 

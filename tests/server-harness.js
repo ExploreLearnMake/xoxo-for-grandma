@@ -8,7 +8,11 @@ function mkSheet(name) {
   const set = (r, c, v) => { while (sh.data.length < r) sh.data.push([]); sh.data[r - 1][c - 1] = v; };
   sh.getLastRow = () => { for (let i = sh.data.length; i > 0; i--) if ((sh.data[i - 1] || []).some(v => v !== '' && v != null)) return i; return 0; };
   sh.getLastColumn = () => Math.max(0, ...sh.data.map(r => r.length));
+  sh.maxCols = 26;
+  sh.getMaxColumns = () => sh.maxCols;
+  sh.insertColumnsAfter = (c, n) => { sh.maxCols += n; };
   sh.getRange = (r, c, nr = 1, nc = 1) => {
+    if (c + nc - 1 > sh.maxCols) throw new Error('outside the grid: ' + name);
     const rg = {
       getValues: () => Array.from({ length: nr }, (_, i) => Array.from({ length: nc }, (_, j) => cell(r + i, c + j))),
       setValues: (v) => { v.forEach((row, i) => row.forEach((x, j) => set(r + i, c + j, x))); return rg; },
@@ -47,7 +51,7 @@ const ctx = {
 };
 ctx.Date = class extends Date { constructor(...a) { if (a.length) super(...a); else super(NOW.getTime()); } static now() { return NOW.getTime(); } };
 vm.createContext(ctx);
-vm.runInContext(fs.readFileSync(dir + '/Logic.gs', 'utf8') + '\n' + fs.readFileSync(dir + '/Code.gs', 'utf8') + '\nthis.__api = {ensureTabs_, nightlyJob, dailyJob, api_bootstrap, api_getMonth, api_getFormData, api_notesFor, api_saveEntry, api_joinEntry, api_dropEntry, api_handOff, api_getGroup, api_saveGroup, api_addGroup, api_saveBlackout, api_getGrandma, api_saveNote, api_createHoliday, api_getHoliday, api_addHoliday, notesHtml_, api_updateHoliday, api_cancelEntry, api_saveHeadcount, api_claimDish, api_addDish, read_, forget_, READ_CACHE_};', ctx);
+vm.runInContext(fs.readFileSync(dir + '/Logic.gs', 'utf8') + '\n' + fs.readFileSync(dir + '/Code.gs', 'utf8') + '\nthis.__api = {ensureTabs_, nightlyJob, dailyJob, api_bootstrap, api_getMonth, api_getFormData, api_notesFor, api_saveEntry, api_joinEntry, api_dropEntry, api_handOff, api_getGroup, api_saveGroup, api_addGroup, api_saveBlackout, api_getGrandma, api_saveNote, api_createHoliday, api_getHoliday, api_addHoliday, notesHtml_, api_updateHoliday, api_cancelEntry, grandmaCardFor_: (e) => XOXO.grandmaCard(cardData_(e, groupsById_())), api_saveHeadcount, api_claimDish, api_addDish, read_, forget_, READ_CACHE_};', ctx);
 const A = ctx.__api;
 const clear = () => Object.keys(A.READ_CACHE_).forEach(k => delete A.READ_CACHE_[k]);
 const ok = (label, r) => { if (r && r.ok === false) { console.log('FAIL', label, r.error); process.exitCode = 1; } else console.log('ok  ', label); return r; };
@@ -147,3 +151,22 @@ ok('G5 leaves Jan 24', A.api_dropEntry(sJan24.id, 'G5'));
 ok('leave message', sent.discord.some(d => /Eli can't make the backup Sunday on Sunday, January 24\. Cal, Dee & Eli still have it/.test(d.content || '')) ? { ok: true } : { ok: false, error: JSON.stringify(sent.discord.map(d => d.content)) }); clear(); A.nightlyJob(); clear();
 const l24 = A.read_('entries').find(e => e.id === sJan24.id);
 ok('G5 stays off after the nightly plan', l24.hosts === 'G2' && l24.kind === 'hug' ? { ok: true } : { ok: false, error: JSON.stringify(l24) });
+
+// Grandma's guest (Settings name, ticked per dinner)
+NOW = new Date('2026-12-21T16:00:00Z'); clear();
+{ const st = sheets['Settings']; const i = st.data.findIndex(r => r[0] === "Grandma's guest"); st.data[i][1] = 'Pat'; }
+clear();
+ok('bootstrap sends the guest name', (r => r.grandmaGuest === 'Pat' ? { ok: true } : { ok: false, error: r.grandmaGuest })(A.api_bootstrap()));
+const gw = ok('hug with guest welcome', A.api_saveEntry({ actingGroup: 'G3', date: '2027-02-03', time: '5:00 PM', hosts: ['G3'], placeType: 'home', ride: 'self', guestWelcome: true }));
+const gw2 = ok('hug without guest', A.api_saveEntry({ actingGroup: 'G4', date: '2027-02-04', time: '5:00 PM', hosts: ['G4'], placeType: 'home', ride: 'self' }));
+clear();
+const eg = A.read_('entries').find(e => e.id === gw.id), en = A.read_('entries').find(e => e.id === gw2.id);
+ok('guest saved', eg.guestWelcome === 'yes' && en.guestWelcome === 'no' ? { ok: true } : { ok: false, error: eg.guestWelcome + '/' + en.guestWelcome });
+const gc = A.grandmaCardFor_(eg), nc = A.grandmaCardFor_(en);
+ok('card line only when ticked', gc.lines.some(l => /Pat is welcome to come too/.test(l.value)) && !nc.lines.some(l => /Pat/.test(l.value)) ? { ok: true } : { ok: false, error: JSON.stringify(gc.lines) });
+
+// Setup adds a missing column even when the grid has no spare columns
+{ const en = sheets['Entries']; const hdr = en.data[0]; const i = hdr.indexOf("Grandma's guest welcome");
+  en.data.forEach(r => r.splice(i, 1)); en.maxCols = en.getLastColumn(); clear();
+  try { A.ensureTabs_(); ok('setup grows a full grid', en.data[0].indexOf("Grandma's guest welcome") !== -1 ? { ok: true } : { ok: false, error: 'column missing' }); }
+  catch (err) { ok('setup grows a full grid', { ok: false, error: String(err.message) }); } }
