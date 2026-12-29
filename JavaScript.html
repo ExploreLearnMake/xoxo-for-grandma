@@ -12,6 +12,11 @@ function call(fn, ...args) {
       .withFailureHandler(e => { busy(false); toast('Something went wrong: ' + (e && e.message || e)); reject(e); })[fn](...args);
   });
 }
+function quiet(fn, ...args) {
+  return new Promise(resolve => {
+    google.script.run.withSuccessHandler(r => resolve(r && r.ok === false ? null : r)).withFailureHandler(() => resolve(null))[fn](...args);
+  });
+}
 function busy(on) { document.getElementById('busy').style.display = on ? 'flex' : 'none'; }
 function toast(msg) { const t = document.getElementById('toast'); t.textContent = msg; t.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => t.style.display = 'none', 4000); }
 function groupName(id) { const g = (S.boot.groups || []).find(x => x.id === id); return g ? g.name : id; }
@@ -74,6 +79,9 @@ const TIPS = {
   busy: { title: 'Busy dates', body: () => `<p>Days your group can't host. The calendar shows you as busy so others can plan around it.</p>` },
   away: { title: 'Grandma away', body: () => `<p>Days Grandma is away or busy. The calendar shows them so nobody plans dinner then.</p>` },
   dates: { title: 'Holidays, birthdays and anniversaries', body: () => `<p>These show on the calendar so everyone sees them while planning. They don't plan a meal by themselves.</p><p>To plan a big family meal with a dish sign-up, use <b>Plan a holiday meal</b> in Settings.</p>` },
+  nextup: { title: 'Next up', body: () => `<p>This shows the next dinner with Grandma and the Sundays that could use a group.</p><p>A highlighted Sunday means a backup group is away or nobody has it yet, so it's a good one to claim. Tap <b>Claim</b> to give that hug.</p>` },
+  upcoming: { title: 'The next 8 weeks', body: () => `<p>Each week, with who has Grandma and where. Tap a dinner for the details.</p><p>A highlighted Sunday could use someone. Tap <b>Claim</b> to take it.</p>` },
+  closed: { title: 'Keeping it closed', body: () => `<p>Other groups still see that the day is taken and the details, but they can't join it.</p><p>Any group already on it can add more groups by editing it. Leave it unchecked if anyone is welcome to join.</p>` },
   move: { title: 'Moving a hug or kiss', body: () => `<p>Change the date or time here and it moves for everyone on it. The calendar updates, and the other groups get an email and a note in #xoxo-planning.</p><p>If Grandma already has her invitation, she gets a short "change of plans" note and a fresh invitation before the new day.</p>` },
   cancel: { title: 'Cancel for everyone', body: () => `<p>This is for when the whole thing is off, like a kiss or party that can't happen. It comes off the calendar for every group at once.</p><p>If your group just can't make it, use <b>Leave this kiss</b> or <b>Drop</b> instead, so the others keep their plans.</p><p>If cancelling leaves the week without a hug, the backup group gets Sunday again.</p>` },
   holiday: { title: 'Holiday sign-up', body: () => `<p>Enter how many from your group are coming so the host can plan. Then tap <b>We'll bring it</b> on a dish, or add your own.</p><p>If anyone coming has an allergy, it shows at the top. Check it before you pick a dish.</p>` }
@@ -131,7 +139,7 @@ function themeOptions(sel) { return '<option value="">Pick for me</option>' + S.
 
 // ---------- start ----------
 call('api_bootstrap').then(b => {
-  S.boot = b;
+  S.boot = b; S.upcomingFresh = true;
   const p = b.today.split('-'); S.y = +p[0]; S.m = +p[1];
   if (!b.groups.some(g => g.id === S.group)) S.group = '';
   S.group ? home() : pickGroup();
@@ -158,8 +166,9 @@ function home() {
   const hol = S.boot.holidays.map(h => `<button class="big holiday" ${act('openHoliday', { id: h.id })}>🎉 ${esc(h.title)}<small>Headcount and dish sign-up</small></button>`).join('');
   show(`<p class="muted">You're with <b>${esc(groupName(S.group))}</b>. <button class="link"${act('pickGroup')}>Change</button></p>
     ${S.boot.testMode ? '<div class="warn">Test mode is on: emails go only to Gordon.</div>' : ''}
-    ${intro()}
+    <div id="nextup">${nextUpHtml(S.boot.upcoming)}</div>
     ${hol ? '<h2>Coming up</h2>' + hol : ''}
+    ${intro()}
     <h2>Getting around</h2>
     <ul class="how">
       <li><b>🤗 Hug</b> picks a day for your group.</li>
@@ -168,6 +177,68 @@ function home() {
       <li><b>⚙️ Settings</b> has your people, busy dates and dietary notes.</li>
     </ul>
     <p class="muted">Tap any <span class="help-sample" aria-hidden="true">?</span> for a quick tip.</p>`);
+  // Coming back home after a change gets a fresh look, without a busy screen.
+  if (S.upcomingFresh) { S.upcomingFresh = false; return; }
+  quiet('api_upcoming', 8).then(u => {
+    if (!u) return;
+    S.boot.upcoming = u;
+    const box = document.getElementById('nextup');
+    if (box) box.innerHTML = nextUpHtml(u);
+  });
+}
+
+// ---------- next up and the weeks ahead ----------
+function whyClaim(w) {
+  if (w.need === 'open') return 'Nobody has it yet.';
+  const are = names => names.length > 1 || /&| and /.test(names[0] || '') ? 'are' : 'is';
+  const have = names => names.length > 1 || /&| and /.test(names[0] || '') ? 'have' : 'has';
+  if (w.backupsAway.length) return `${joinNames(w.backupsAway)} ${are(w.backupsAway)} away. ${joinNames(w.backupsFree)} ${have(w.backupsFree)} it as a backup.`;
+  return `${joinNames(w.backupsFree)} ${have(w.backupsFree)} it as a backup unless someone claims it.`;
+}
+function joinNames(a) { return a.length < 2 ? (a[0] || '') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]; }
+// A Sunday is highlighted when a backup group is away or nobody has it.
+function claimRow(w) {
+  const hot = w.need === 'open' || w.backupsAway.length > 0;
+  return `<div class="claim${hot ? ' hot' : ''}"><div><b>${esc(w.sundayLabel)}</b><br><span class="muted">${esc(whyClaim(w))}</span></div>
+    <button class="primary"${act('openForm', { date: w.sunday, mode: 'hug' })} aria-label="Claim ${esc(w.sundayLabel)}">Claim</button></div>`;
+}
+function entryLine(e) {
+  return `${esc(e.label)}${e.closed ? ' <span title="Closed to joining">🔒</span>' : ''}${e.where ? ` · ${esc(e.where)}` : ''}`;
+}
+function nextUpHtml(u) {
+  if (!u) return '';
+  const n = u.nextUp;
+  const next = n ? `<button class="nextup"${act('openDay', { date: n.date })}>
+      <span class="eyebrow">Next dinner with Grandma</span>
+      <span class="when">${esc(n.dateLabel)} at ${esc(n.time)}</span>
+      <span>${entryLine(n)}</span></button>` : '<p class="muted">No dinner is planned yet.</p>';
+  const claim = u.weeks.filter(w => w.need);
+  // Highlighted Sundays first, then plain backup Sundays, up to four on the home page.
+  const shown = claim.filter(w => w.need === 'open' || w.backupsAway.length).concat(claim.filter(w => w.need === 'backup' && !w.backupsAway.length)).slice(0, 4)
+    .sort((a, b) => a.sunday < b.sunday ? -1 : 1);
+  return `${headingHelp('h2', 'Next up', 'nextup')}${next}
+    ${shown.length ? `<h3>Sundays you can claim</h3>${shown.map(claimRow).join('')}` : '<p class="muted">Every Sunday in the next 8 weeks has a group. 🎉</p>'}
+    <button class="big alt"${act('upcoming')}>📋 The next 8 weeks<small>Who has Grandma each week, as a list</small></button>`;
+}
+function upcoming() { call('api_upcoming', 8).then(u => { S.boot.upcoming = u; renderUpcoming(u); }); }
+function renderUpcoming(u) {
+  const monthDay = d => new Date(d + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  const weeks = u.weeks.map(w => {
+    const rows = w.entries.filter(e => e.status !== 'open').map(e => `<button class="row"${act('openDay', { date: e.date })}>
+      <span class="date">${esc(new Date(e.date + 'T12:00:00').toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }))} · ${esc(e.time)}</span>
+      <span>${entryLine(e)}</span></button>`).join('');
+    return `<section class="week"><h2>Week of ${esc(monthDay(w.monday))}</h2>
+      ${w.need === 'backup' ? '' : rows}
+      ${w.need ? claimRow(w) : ''}
+      ${w.grandmaAway && !rows ? '<p class="muted">Grandma is away this Sunday.</p>' : ''}
+      ${!rows && !w.need && !w.grandmaAway ? '<p class="muted">Nothing planned.</p>' : ''}</section>`;
+  }).join('');
+  show(`${back('Home', 'home')}${headingHelp('h1', '📋 The next 8 weeks', 'upcoming')}${weeks}`, 'calendar');
+}
+// Opens one day from the home page or the list, loading its month first.
+function openDay(date) {
+  const p = date.split('-'); S.y = +p[0]; S.m = +p[1]; S.mode = 'see'; S.view = '';
+  call('api_getMonth', S.y, S.m).then(r => { S.month = r; dayView(date); });
 }
 
 // ---------- month ----------
@@ -182,12 +253,13 @@ function renderMonth() {
   const head = S.mode === 'hug' ? '🤗 Pick a day for your hug' : S.mode === 'kiss' ? '💋 Pick a day for your kiss' : '🗓️ Calendar';
   const days = r.days.filter(d => d.date >= today || S.mode === 'see').map(d => {
     const dow = new Date(d.date + 'T12:00:00').getDay();
-    const chips = d.entries.map(e => `<span class="chip ${e.status === 'backup' ? 'backup' : e.status === 'open' ? 'open' : ''} ${e.hosts.includes(S.group) ? 'mine' : ''}">${esc(e.label)}${e.time ? ' · ' + esc(e.time) : ''}</span>`).join('')
+    const chips = d.entries.map(e => `<span class="chip ${e.status === 'backup' ? 'backup' : e.status === 'open' ? 'open' : ''} ${e.hosts.includes(S.group) ? 'mine' : ''}">${esc(e.label)}${e.closed ? ' 🔒' : ''}${e.time ? ' · ' + esc(e.time) : ''}</span>`).join('')
       + d.away.map(a => `<span class="chip away">${esc(a.who)} away</span>`).join('')
       + d.holidays.map(h => `<span class="chip holiday">${esc(h)}</span>`).join('');
     return `<button class="day ${dow === 0 ? 'sunday' : ''} ${d.date < today ? 'past' : ''}" ${act('dayView', { date: d.date })}><span class="date">${esc(d.label)}</span><span>${chips || '<span class="muted">Open day</span>'}</span></button>`;
   }).join('');
   show(`${headingHelp('h1', head, S.mode === 'see' ? 'calendar' : S.mode)}
+    ${S.mode === 'see' ? `<p><button class="link"${act('upcoming')}>See the next 8 weeks as a list</button></p>` : ''}
     <div class="top"><button${act('shiftMonth', { delta: -1 })} aria-label="Previous month">‹</button><h2>${esc(r.label)}</h2><button${act('shiftMonth', { delta: 1 })} aria-label="Next month">›</button></div>
     ${days || '<p class="muted">Nothing left this month.</p>'}`, modeTab());
 }
@@ -203,10 +275,11 @@ function dayView(date) {
       if (e.status === 'backup' || e.status === 'open') actions += `<button class="primary"${act('openForm', { date: date, mode: 'hug' })}>Give this hug</button>`;
       else if (mine) actions += `<button${act('openForm', { entry: e.id })}>Edit or move</button><button${act('handOff', { id: e.id })}>Hand off</button><button class="danger"${act('drop', { id: e.id, many: e.hosts.length > 1 })}>${e.hosts.length > 1 ? 'Leave this kiss' : 'Drop'}</button>`
         + (e.hosts.length > 1 ? `<button class="danger"${act('cancelEntry', { id: e.id, back: 'renderMonth' })}>Cancel for everyone</button>` : '');
-      else if (e.status === 'claimed' && e.type !== 'holiday meal') actions += `<button${act('join', { id: e.id })}>Join (make it a kiss)</button>`;
+      else if (e.status === 'claimed' && e.type !== 'holiday meal' && !e.closed) actions += `<button${act('join', { id: e.id })}>Join (make it a kiss)</button>`;
+      else if (e.closed) actions += `<p class="muted">🔒 Closed: only the groups on it can add others.</p>`;
     }
     const where = e.placeType === 'restaurant' ? (e.placeName || 'A restaurant') : (e.placeName || (e.status === 'claimed' ? 'At ' + e.hostNames[0] + "'s" : ''));
-    return `<div class="card"><b>${esc(e.label)}</b><br>${esc(e.time)}${where ? ' · ' + esc(where) : ''}
+    return `<div class="card"><b>${esc(e.label)}</b>${e.closed ? ' 🔒' : ''}<br>${esc(e.time)}${where ? ' · ' + esc(where) : ''}
       ${e.meal ? `<br><span class="muted">Meal: ${esc(e.meal)}${e.surprise ? ' (a surprise for Grandma)' : ''}</span>` : ''}
       ${e.ride === 'driver' && e.driver ? `<br><span class="muted">Ride: ${esc(e.driver)}${e.pickup ? ' at ' + esc(e.pickup) : ''}</span>` : ''}
       ${e.notes ? `<br><span class="muted">${esc(e.notes)}</span>` : ''}
@@ -270,7 +343,8 @@ function openForm(o) {
       ${e ? `${labelHelp('Date', 'move', 'dt')}<input type="date" id="dt" min="${esc(S.boot.today)}" value="${esc(d.date)}">
         <p class="muted">Changing the date or time moves it for everyone on it.</p>` : ''}
       <label for="t">Time</label><select id="t" data-change="rideNudge">${timeOptions(e ? e.time : d.defaultTime, 9 * 60, 21 * 60)}</select>
-      <div class="${F.mode === 'kiss' ? '' : 'hidden'}"><label>Who's coming with ${esc(groupName(S.group))}?</label>${partners}</div>
+      <div class="${F.mode === 'kiss' || F.entryId ? '' : 'hidden'}"><label>${F.mode === 'kiss' ? `Who's coming with ${esc(groupName(S.group))}?` : 'Add another group (makes it a kiss)'}</label>${partners}</div>
+      <div class="hrow"><label class="check"><input type="checkbox" id="closed" ${e && e.closed ? 'checked' : ''}> Keep it closed (other groups can't join)</label>${help('closed', 'Keeping it closed')}</div>
       <label>Where?</label>
       <label class="check"><input type="radio" name="pt" value="home" ${placeType === 'home' ? 'checked' : ''} data-change="placeUi"> Our home</label>
       <label class="check"><input type="radio" name="pt" value="restaurant" ${placeType === 'restaurant' ? 'checked' : ''} data-change="placeUi"> A restaurant</label>
@@ -320,9 +394,10 @@ function hostIds() {
   // Your group is always a host. In a kiss, the checked groups join it; an unchecked one is taken off.
   const picked = Array.from(document.querySelectorAll('.partner:checked')).map(c => c.value);
   const start = F.entryId ? F.d.entry.hosts : [S.group];
-  let ids = start.filter(h => h === S.group || (F.mode === 'kiss' && picked.includes(h)));
+  const canAdd = F.mode === 'kiss' || !!F.entryId;
+  let ids = start.filter(h => h === S.group || (canAdd && picked.includes(h)));
   if (!ids.includes(S.group)) ids.unshift(S.group);
-  if (F.mode === 'kiss') picked.forEach(h => { if (!ids.includes(h)) ids.push(h); });
+  if (canAdd) picked.forEach(h => { if (!ids.includes(h)) ids.push(h); });
   return ids;
 }
 function renderComing() {
@@ -355,7 +430,8 @@ function saveForm() {
     title: F.d.entry ? F.d.entry.title : '', hosts: hosts, placeType: pt,
     placeName: pt === 'home' ? '' : val('pn'), address: pt === 'home' ? val('ha') : val('pa'), saveAddress: checked('hsave'),
     ride: ride === 'driver' ? 'driver' : 'self', driver: val('dr'), pickup: val('pu'),
-    meal: val('meal'), surprise: checked('surp'), guestWelcome: checked('gw'), coming: comingNames(), notes: val('nt'), theme: val('th')
+    meal: val('meal'), surprise: checked('surp'), guestWelcome: checked('gw'), coming: comingNames(), notes: val('nt'), theme: val('th'),
+    closed: checked('closed')
   };
   const moved = F.entryId && p.date !== F.d.date;
   call('api_saveEntry', p).then(() => {
@@ -463,7 +539,7 @@ function planHoliday(e) {
     <label class="check"><input type="radio" name="hpt" value="home" ${pt === 'home' ? 'checked' : ''}> The host's home</label>
     <label class="check"><input type="radio" name="hpt" value="restaurant" ${pt === 'restaurant' ? 'checked' : ''}> A restaurant</label>
     <label class="check"><input type="radio" name="hpt" value="other" ${pt === 'other' ? 'checked' : ''}> Somewhere else</label>
-    <label for="hpn">Place name (optional)</label><input type="text" id="hpn" placeholder="For example: Jessica's house" value="${esc(e ? e.placeName : '')}">
+    <label for="hpn">Place name (optional)</label><input type="text" id="hpn" placeholder="For example: Hal's house" value="${esc(e ? e.placeName : '')}">
     <label for="hpa">Address (optional)</label><input type="text" id="hpa" value="${esc(e ? e.address : '')}">
     <label for="hm">What kind of meal? (optional)</label><input type="text" id="hm" placeholder="For example: finger-food potluck" value="${esc(e ? e.meal : '')}">
     ${guestBox(e)}
@@ -545,6 +621,8 @@ const ACTIONS = {
   month: d => month(d.mode),
   shiftMonth: d => month(null, Number(d.delta)),
   dayView: d => dayView(d.date),
+  openDay: d => openDay(d.date),
+  upcoming: () => upcoming(),
   openHoliday: d => holiday(d.id),
   cancelEntry: d => cancelEntry(d.id, d.back),
   confirmCancel: d => confirmCancel(d.id),

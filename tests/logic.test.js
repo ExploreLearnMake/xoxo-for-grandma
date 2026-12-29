@@ -239,3 +239,38 @@ test("Grandma's guest on her card", () => {
   const line = c.lines.find(l => l.name === 'Bring a friend');
   assert.equal(line.value, 'Pat is welcome to come too. Just let Ada & Ben know.');
 });
+
+test('week outlook shows which Sundays could use someone', () => {
+  const today = '2027-01-12'; // a Tuesday
+  const entries = [
+    { id: 'A', date: '2027-01-17', status: 'backup', hosts: ['G2', 'G5'] },
+    { id: 'B', date: '2027-01-24', status: 'backup', hosts: ['G5'] },
+    { id: 'C', date: '2027-01-29', status: 'claimed', hosts: ['G3'] },
+    { id: 'D', date: '2027-01-31', status: 'backup', hosts: ['G5'] },
+    { id: 'E', date: '2027-02-07', status: 'open', hosts: [] },
+    { id: 'X', date: '2027-01-10', status: 'claimed', hosts: ['G1'] }, // last week
+    { id: 'Z', date: '2027-01-15', status: 'cancelled', hosts: ['G4'] }
+  ];
+  const blackouts = [
+    { who: 'G2', start: '2027-01-19', end: '2027-02-02' },
+    { who: 'G2', start: '2027-02-07', end: '2027-02-07' },
+    { who: 'G5', start: '2027-02-07', end: '2027-02-07' },
+    { who: 'Grandma', start: '2027-02-14', end: '2027-02-14' }
+  ];
+  const w = X.weekOutlook(today, 5, entries, blackouts, 'G2, G5');
+  assert.equal(w.length, 5);
+  assert.equal(w[0].sunday, '2027-01-17');
+  assert.deepEqual(Array.from(w[0].entryIds), ['A']); // the cancelled one is left out
+  assert.equal(w[0].need, 'backup');
+  assert.deepEqual(Array.from(w[0].backupsAway), []);
+  assert.equal(w[1].need, 'backup'); // Jan 24: one backup group is away
+  assert.deepEqual(Array.from(w[1].backupsAway), ['G2']);
+  assert.deepEqual(Array.from(w[1].backupsFree), ['G5']);
+  assert.equal(w[2].covered, true); // a Friday hug covers the week
+  assert.equal(w[2].need, null);
+  assert.deepEqual(Array.from(w[2].backupsAway), []);
+  assert.equal(w[3].need, 'open'); // both backup groups away
+  assert.deepEqual(Array.from(w[3].backupsAway), ['G2', 'G5']);
+  assert.equal(w[4].grandmaAway, true);
+  assert.equal(w[4].need, null);
+});

@@ -53,7 +53,7 @@ const ctx = {
 };
 ctx.Date = class extends Date { constructor(...a) { if (a.length) super(...a); else super(NOW.getTime()); } static now() { return NOW.getTime(); } };
 vm.createContext(ctx);
-vm.runInContext(fs.readFileSync(dir + '/Logic.gs', 'utf8') + '\n' + fs.readFileSync(dir + '/Code.gs', 'utf8') + '\nthis.__api = {ensureTabs_, nightlyJob, dailyJob, api_bootstrap, api_getMonth, api_getFormData, api_notesFor, api_saveEntry, api_joinEntry, api_dropEntry, api_handOff, api_getGroup, api_saveGroup, api_addGroup, api_saveBlackout, api_getGrandma, api_saveNote, api_createHoliday, api_getHoliday, api_addHoliday, notesHtml_, api_updateHoliday, api_cancelEntry, grandmaCardFor_: (e) => XOXO.grandmaCard(cardData_(e, groupsById_())), api_saveHeadcount, api_claimDish, api_addDish, sendNextCardNow, discord_, read_, forget_, READ_CACHE_};', ctx);
+vm.runInContext(fs.readFileSync(dir + '/Logic.gs', 'utf8') + '\n' + fs.readFileSync(dir + '/Code.gs', 'utf8') + '\nthis.__api = {ensureTabs_, nightlyJob, dailyJob, api_bootstrap, api_getMonth, api_getFormData, api_notesFor, api_saveEntry, api_joinEntry, api_dropEntry, api_handOff, api_getGroup, api_saveGroup, api_addGroup, api_saveBlackout, api_getGrandma, api_saveNote, api_createHoliday, api_getHoliday, api_addHoliday, notesHtml_, api_updateHoliday, api_cancelEntry, grandmaCardFor_: (e) => XOXO.grandmaCard(cardData_(e, groupsById_())), api_saveHeadcount, api_claimDish, api_addDish, sendNextCardNow, discord_, api_upcoming, mondayPost_, read_, forget_, READ_CACHE_};', ctx);
 const A = ctx.__api;
 const clear = () => Object.keys(A.READ_CACHE_).forEach(k => delete A.READ_CACHE_[k]);
 const ok = (label, r) => { if (r && r.ok === false) { console.log('FAIL', label, r.error); process.exitCode = 1; } else console.log('ok  ', label); return r; };
@@ -190,3 +190,33 @@ NOW = new Date('2027-01-27T17:00:00Z'); clear();
   ok('Discord 429 retried', r === true && tries429 === 2 && sent.discord.length === n + 1 ? { ok: true } : { ok: false, error: r + ' ' + tries429 });
   fail429 = 5; const r2 = A.discord_('planning', { content: 'give up' }); fail429 = 0;
   ok('Discord gives up after 3 tries', r2 === false ? { ok: true } : { ok: false, error: String(r2) }); }
+
+// Dec 29 round 2: next up, upcoming weeks, Monday post, closed hugs
+NOW = new Date('2027-02-01T16:00:00Z'); clear(); // a Monday, 9 AM in Phoenix
+ok('G2 away Feb 14', A.api_saveBlackout({ who: 'G2', start: '2027-02-14', end: '2027-02-14', note: 'away' })); clear(); A.nightlyJob(); clear();
+{ const u = ok('upcoming', A.api_upcoming(4));
+  const g2 = A.read_('groups').find(g => g.id === 'G2').name;
+  ok('upcoming has 4 weeks from this Sunday', u.weeks.length === 4 && u.weeks[0].sunday === '2027-02-07' ? { ok: true } : { ok: false, error: JSON.stringify(u.weeks.map(w => w.sunday)) });
+  ok('next up is today', u.nextUp && u.nextUp.date === '2027-02-01' && /^At /.test(u.nextUp.where) ? { ok: true } : { ok: false, error: JSON.stringify(u.nextUp) });
+  const w14 = u.weeks.find(w => w.sunday === '2027-02-14');
+  ok('away backup group is named for Feb 14', w14 && w14.need === 'backup' && w14.backupsAway.indexOf(g2) !== -1 && w14.backupsFree.length === 1 ? { ok: true } : { ok: false, error: JSON.stringify(w14) });
+  ok('upcoming has no emails', !JSON.stringify(u).includes('@') ? { ok: true } : { ok: false, error: 'email found' }); }
+{ const c = ok('closed hug saved', A.api_saveEntry({ actingGroup: 'G3', date: '2027-02-05', time: '5:00 PM', hosts: ['G3'], placeType: 'home', ride: 'self', closed: true })); clear();
+  const row = A.read_('entries').find(e => e.id === c.id);
+  ok('closed is kept', row.closed === 'yes' ? { ok: true } : { ok: false, error: String(row.closed) });
+  ok('outsider cannot join a closed hug', (r => r.ok === false && /closed/i.test(r.error) ? { ok: true } : { ok: false, error: JSON.stringify(r) })(A.api_joinEntry(c.id, 'G4')));
+  ok('a host can add a group to it', A.api_saveEntry({ id: c.id, actingGroup: 'G3', date: '2027-02-05', time: '5:00 PM', hosts: ['G3', 'G4'], placeType: 'home', ride: 'self', closed: true })); clear();
+  const row2 = A.read_('entries').find(e => e.id === c.id);
+  ok('now a closed kiss', row2.hosts === 'G3, G4' && row2.kind === 'kiss' && row2.closed === 'yes' ? { ok: true } : { ok: false, error: JSON.stringify(row2) });
+  const m = A.api_getMonth(2027, 2); const ce = m.days.find(d => d.date === '2027-02-05').entries.find(e => e.id === c.id);
+  ok('page sees it as closed', ce && ce.closed === true ? { ok: true } : { ok: false, error: JSON.stringify(ce) });
+  const open = A.api_saveEntry({ actingGroup: 'G1', date: '2027-02-06', time: '5:00 PM', hosts: ['G1'], placeType: 'home', ride: 'self' }); clear();
+  ok('an open hug can still be joined', A.api_joinEntry(open.id, 'G4')); }
+{ clear(); const n = sent.discord.length; A.dailyJob(); clear(); A.dailyJob(); clear();
+  const posts = sent.discord.slice(n).filter(d => /This week with Grandma/.test(d.content || ''));
+  ok('one Monday post', posts.length === 1 ? { ok: true } : { ok: false, error: posts.length + ' posts' });
+  const t = posts[0] ? posts[0].content : '';
+  ok('Monday post lists the week and Sundays to claim', /Sundays that could use you/.test(t) && /February 14: .* are away, so Eli has it/.test(t) && /\(closed\)/.test(t) && /script\.example/.test(t) && !t.includes('@') ? { ok: true } : { ok: false, error: t });
+  console.log(t.split('\n').map(l => '    ' + l).join('\n'));
+  NOW = new Date('2027-02-02T16:00:00Z'); clear(); const n2 = sent.discord.length; A.dailyJob();
+  ok('no Monday post on Tuesday', !sent.discord.slice(n2).some(d => /This week with Grandma/.test(d.content || '')) ? { ok: true } : { ok: false, error: 'posted' }); }
