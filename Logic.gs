@@ -246,6 +246,37 @@ var XOXO = XOXO || {};
     });
   };
 
+  /**
+   * The weeks ahead at a glance, for the home page, the upcoming list and the Monday post.
+   * Each week says whether a group has claimed it, and, if not, whether it falls to the
+   * backup groups or is open. backupsAway lists backup groups that are busy that Sunday,
+   * so the family can see which Sundays could use someone else.
+   */
+  X.weekOutlook = function (today, count, entries, blackouts, backupGroups) {
+    var backups = X.backupList(backupGroups);
+    return X.weekMondays(today, count).map(function (monday) {
+      var sunday = X.addDays(monday, 6);
+      var week = entries.filter(function (e) {
+        return e.date >= monday && e.date <= sunday && e.date >= today && e.status !== 'cancelled';
+      }).sort(function (a, b) { return a.date < b.date ? -1 : a.date > b.date ? 1 : 0; });
+      var covered = entries.some(function (e) {
+        return e.date >= monday && e.date <= sunday && e.status === 'claimed';
+      });
+      var grandmaAway = blackouts.some(function (b) {
+        return String(b.who).toLowerCase() === 'grandma' && X.inRange(sunday, b.start, b.end);
+      });
+      var free = X.backupsFree(backups.join(','), blackouts, sunday);
+      var away = backups.filter(function (g) { return free.indexOf(g) === -1; });
+      var need = null;
+      if (!covered && !grandmaAway && sunday >= today) need = free.length ? 'backup' : 'open';
+      return {
+        monday: monday, sunday: sunday, entryIds: week.map(function (e) { return e.id; }),
+        covered: covered, grandmaAway: grandmaAway, need: need,
+        backupsFree: free, backupsAway: need ? away : []
+      };
+    });
+  };
+
   X.planWeek = function (monday, entries, blackouts, backupGroupId, today) {
     var sunday = X.addDays(monday, 6);
     var res = { sunday: sunday, want: null, keepId: null, convertId: null, removeIds: [], createStatus: null, skipped: false, backupHosts: [], rehostId: null };

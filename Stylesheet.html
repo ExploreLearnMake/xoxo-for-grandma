@@ -157,4 +157,17 @@
   .dnote.k-avoid .kind { color: var(--warning); }
   .dnote.k-preference .kind { color: var(--secondary); }
   .allergy-step { border-left: 4px solid var(--error); padding: var(--space-xs) 0 var(--space-xs) 12px; margin: var(--space-sm) 0; font-size: 16px; }
+
+  /* Next up, Sundays to claim, and the 8-week list */
+  .nextup { display: block; width: 100%; text-align: left; background: var(--surface); border: 2px solid var(--primary); border-radius: 16px; padding: 14px var(--space-md); margin: var(--space-sm) 0; font-weight: 400; }
+  .nextup .eyebrow { display: block; font-size: var(--fs-small); font-weight: 700; color: var(--primary); text-transform: uppercase; letter-spacing: .04em; }
+  .nextup .when { display: block; font-size: var(--fs-h2); font-weight: 700; margin: var(--space-xs) 0; }
+  .claim { display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; margin: 6px 0; }
+  .claim button { margin: 0; flex-shrink: 0; }
+  /* Highlighted: a backup group is away, or nobody has it. */
+  .claim.hot { border: 2px solid var(--warning); border-left-width: 6px; }
+  .week { margin-bottom: var(--space-md); }
+  .week h2 { font-size: var(--fs-body); color: var(--secondary); margin-bottom: var(--space-xs); }
+  .row { display: block; width: 100%; text-align: left; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 10px 12px; margin: 6px 0; font-weight: 400; }
+  .row .date { display: block; font-weight: 700; }
 </style>

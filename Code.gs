@@ -20,7 +20,7 @@ const TABS = {
 const COLS = {
   groups: { id: 'Group ID', name: 'Group name', kind: 'Kind', backup: 'Default backup', reminders: 'Reminder days before', rundown: 'Monthly rundown', address: 'Home address', theme: 'Favorite theme', active: 'Active' },
   members: { id: 'Member ID', name: 'Name', group: 'Group ID', email: 'Email', notices: 'Gets notices' },
-  entries: { id: 'Entry ID', date: 'Date', time: 'Start time', type: 'Type', title: 'Title', hosts: 'Host groups', kind: 'Kind', status: 'Status', placeType: 'Place type', placeName: 'Place name', address: 'Address', ride: 'Ride', driver: 'Driver', pickup: 'Pickup time', meal: 'Meal', surprise: 'Meal is a surprise', coming: "Who's coming", notes: 'Notes', theme: 'Invitation theme', eventId: 'Calendar event ID', createdBy: 'Created by', updated: 'Updated at', cardSent: 'Grandma card sent', guestWelcome: "Grandma's guest welcome" },
+  entries: { id: 'Entry ID', date: 'Date', time: 'Start time', type: 'Type', title: 'Title', hosts: 'Host groups', kind: 'Kind', status: 'Status', placeType: 'Place type', placeName: 'Place name', address: 'Address', ride: 'Ride', driver: 'Driver', pickup: 'Pickup time', meal: 'Meal', surprise: 'Meal is a surprise', coming: "Who's coming", notes: 'Notes', theme: 'Invitation theme', eventId: 'Calendar event ID', createdBy: 'Created by', updated: 'Updated at', cardSent: 'Grandma card sent', guestWelcome: "Grandma's guest welcome", closed: 'Closed to joining' },
   blackouts: { id: 'Blackout ID', who: 'Who', start: 'Start', end: 'End', note: 'Note', source: 'Source' },
   notes: { id: 'Note ID', person: 'Person', group: 'Group ID', note: 'Note', kind: 'Kind', updated: 'Updated' },
   holidays: { date: 'Date', name: 'Name', kind: 'Kind', handling: 'Handling', source: 'Source' },
@@ -66,6 +66,7 @@ function onOpen() {
     .addItem('Send a test Discord post', 'sendTestPost')
     .addItem('Plan backup Sundays now', 'nightlyJob')
     .addItem('Run today\'s reminders now', 'dailyJob')
+    .addItem('Send Grandma\'s card for the next dinner now', 'sendNextCardNow')
     .addToUi();
 }
 
@@ -179,27 +180,73 @@ function notesHtml_(notes) {
 // =====================================================================
 
 function api_bootstrap() {
-  return wrap_(() => {
-    const s = settings_();
-    const today = today_();
-    const groups = read_('groups').filter(g => yes_(g.active, true));
-    const upcoming = read_('entries')
-      // Only holiday meals that use the app's sign-up get a front-page button.
-      .filter(e => e.type === 'holiday meal' && e.status === 'claimed' && e.date >= today && XOXO.daysBetween(today, e.date) <= 60)
-      .filter(e => read_('signups').some(r => r.entry === e.id))
-      .sort(byDate_)
-      .map(e => ({ id: e.id, date: e.date, title: e.title || 'Holiday meal' }));
-    return {
-      today: today,
-      groups: groups.map(g => ({ id: g.id, name: g.name, kind: g.kind })),
-      backupGroups: backupGroups_(s, groups),
-      grandmaGuest: s["Grandma's guest"] || '',
-      defaultTime: s['Default time'] || '4:00 PM',
-      themes: Object.keys(XOXO.THEMES).map(k => ({ key: k, label: XOXO.THEMES[k].label, emoji: XOXO.THEMES[k].emoji })),
-      holidays: upcoming,
-      testMode: isTest_()
-    };
-  });
+  return wrap_(() => bootData_());
+}
+
+/** What every page needs: groups with their people's first names, settings, holiday buttons. */
+function bootData_() {
+  const s = settings_();
+  const today = today_();
+  const groups = read_('groups').filter(g => yes_(g.active, true));
+  const upcoming = read_('entries')
+    // Only holiday meals that use the app's sign-up get a front-page button.
+    .filter(e => e.type === 'holiday meal' && e.status === 'claimed' && e.date >= today && XOXO.daysBetween(today, e.date) <= 60)
+    .filter(e => read_('signups').some(r => r.entry === e.id))
+    .sort(byDate_)
+    .map(e => ({ id: e.id, date: e.date, title: e.title || 'Holiday meal' }));
+  return {
+    today: today,
+    // People's names (never emails) show on "Which group are you?", so nobody has to guess who is in a group from its name.
+    groups: groups.map(g => ({ id: g.id, name: g.name, kind: g.kind, people: read_('members').filter(m => m.group === g.id).map(m => m.name).filter(String) })),
+    backupGroups: backupGroups_(s, groups),
+    grandmaGuest: s["Grandma's guest"] || '',
+    defaultTime: s['Default time'] || '4:00 PM',
+    themes: Object.keys(XOXO.THEMES).map(k => ({ key: k, label: XOXO.THEMES[k].label, emoji: XOXO.THEMES[k].emoji })),
+    holidays: upcoming,
+    upcoming: upcomingData_(8),
+    testMode: isTest_()
+  };
+}
+
+/** The next dinner and the weeks ahead, for the home page and the upcoming list. */
+function api_upcoming(weeks) {
+  return wrap_(() => upcomingData_(Math.max(1, Math.min(26, +weeks || 8))));
+}
+
+function upcomingData_(count) {
+  const s = settings_();
+  const groups = groupsById_();
+  const today = today_();
+  const backups = backupGroups_(s, groups);
+  const entries = read_('entries');
+  const byId = {};
+  entries.forEach(e => { byId[e.id] = e; });
+  const plain = entries.map(e => ({ id: e.id, date: e.date, status: e.status, type: e.type, hosts: XOXO.splitList(e.hosts) }));
+  const names = ids => ids.map(id => groups[id] ? groups[id].name : id);
+  const weeks = XOXO.weekOutlook(today, count, plain, blackoutsPlain_(), backups.join(', ')).map(w => ({
+    monday: w.monday, sunday: w.sunday, sundayLabel: XOXO.longDate(w.sunday),
+    entries: w.entryIds.map(id => Object.assign(clientEntry_(byId[id], groups), { where: whereLine_(byId[id], groups) })),
+    covered: w.covered, grandmaAway: w.grandmaAway, need: w.need,
+    backupsAway: names(w.backupsAway), backupsFree: names(w.backupsFree)
+  }));
+  const next = entries.filter(e => e.date >= today && (e.status === 'claimed' || e.status === 'backup')).sort(byDate_)[0];
+  return {
+    today: today,
+    nextUp: next ? Object.assign(clientEntry_(next, groups), { where: whereLine_(next, groups) }) : null,
+    weeks: weeks
+  };
+}
+
+/** Where a dinner is, in a few words for the page ("At Ada & Ben's"). */
+function whereLine_(e, groups) {
+  if (e.status === 'open') return '';
+  const p = placeForPost_(e, groups);
+  return p === 'place to be shared' ? 'Place to be shared' : p.charAt(0).toUpperCase() + p.slice(1);
+}
+
+/** Adds a column that newer code uses, if the Sheet doesn't have it yet. */
+function ensureColumn_(tab, key) {
+  if (headerIndex_(tab, sheet_(tab)).idx[key] === -1) ensureTabs_();
 }
 
 /** Everything the month view needs for one month. */
@@ -306,10 +353,13 @@ function api_saveEntry(p) {
       driver: p.ride === 'driver' ? clean_(p.driver) : '',
       pickup: p.ride === 'driver' && XOXO.parseTime(p.pickup) !== null ? XOXO.formatTime(XOXO.parseTime(p.pickup)) : '',
       meal: clean_(p.meal), surprise: p.surprise ? 'yes' : 'no', guestWelcome: p.guestWelcome ? 'yes' : 'no',
+      closed: p.closed ? 'yes' : 'no',
       coming: (p.coming || []).map(clean_).filter(String).join(', '),
       notes: clean_(p.notes), theme: clean_(p.theme) || groups[hosts[0]].theme || '',
       updated: nowText_()
     };
+
+    if (p.closed) ensureColumn_('entries', 'closed');
 
     let entry, action, before = null;
     if (p.id) {
@@ -344,7 +394,7 @@ function api_saveEntry(p) {
     const ce = clientEntry_(entry, groups);
     if (action === 'updated') announceChange_(before, entry, p.actingGroup, groups);
     if (action === 'claimed') {
-      discord_('planning', { content: '💌 ' + groups[p.actingGroup].name + ' ' + (ce.kind === 'kiss' ? 'planned a kiss' : 'claimed a hug') + ' for ' + XOXO.longDate(entry.date) + ' at ' + entry.time + ': ' + ce.hostNames.join(' + ') + ', ' + placeForPost_(entry, groups) + '.' });
+      discord_('planning', { content: '💌 ' + groups[p.actingGroup].name + ' ' + (ce.kind === 'kiss' ? 'planned a kiss' : 'claimed a hug') + ' for ' + XOXO.longDate(entry.date) + ' at ' + entry.time + ': ' + ce.hostNames.join(' + ') + ', ' + placeForPost_(entry, groups) + '.' + (ce.closed ? ' It\'s closed, so only the groups on it can add others.' : '') });
     } else if (before && before.hosts !== entry.hosts) {
       discord_('planning', { content: '💌 ' + XOXO.longDate(entry.date) + ' is now ' + ce.label + '.' });
     }
@@ -465,6 +515,7 @@ function api_joinEntry(id, groupId) {
     if (e.status !== 'claimed') throw new Error('Only a claimed hug can be joined. You can claim this day instead.');
     const hosts = XOXO.splitList(e.hosts);
     if (hosts.indexOf(groupId) !== -1) return { ok: true };
+    if (yes_(e.closed, false)) throw new Error('This one is closed. A group on it can add your group, or you can plan another day.');
     const before = Object.assign({}, e);
     hosts.push(groupId);
     updateRow_('entries', e._row, { hosts: hosts.join(', '), kind: XOXO.kindFor(hosts, e.type), updated: nowText_() });
@@ -538,18 +589,20 @@ function api_handOff(id, fromGroup, toGroup) {
 
 /** One group's settings, members, blackouts and their opt-in notes. */
 function api_getGroup(groupId) {
-  return wrap_(() => {
-    const groups = groupsById_();
-    const g = groups[groupId];
-    if (!g) throw new Error('Group not found.');
-    return {
-      group: { id: g.id, name: g.name, address: g.address || '', reminders: String(g.reminders || '7'), rundown: yes_(g.rundown, true), theme: g.theme || '' },
-      members: read_('members').filter(m => m.group === groupId).map(m => ({ id: m.id, name: m.name, email: m.email, notices: yes_(m.notices, true) })),
-      blackouts: read_('blackouts').filter(b => b.who === groupId && (b.end || b.start) >= today_()).sort((a, b) => a.start < b.start ? -1 : 1)
-        .map(b => ({ id: b.id, start: b.start, end: b.end || b.start, note: b.note })),
-      notes: XOXO.sortNotes(read_('notes').filter(n => n.group === groupId)).map(clientNote_)
-    };
-  });
+  return wrap_(() => groupData_(groupId));
+}
+
+function groupData_(groupId) {
+  const groups = groupsById_();
+  const g = groups[groupId];
+  if (!g) throw new Error('Group not found.');
+  return {
+    group: { id: g.id, name: g.name, address: g.address || '', reminders: String(g.reminders || '7'), rundown: yes_(g.rundown, true), theme: g.theme || '' },
+    members: read_('members').filter(m => m.group === groupId).map(m => ({ id: m.id, name: m.name, email: m.email, notices: yes_(m.notices, true) })),
+    blackouts: read_('blackouts').filter(b => b.who === groupId && (b.end || b.start) >= today_()).sort((a, b) => a.start < b.start ? -1 : 1)
+      .map(b => ({ id: b.id, start: b.start, end: b.end || b.start, note: b.note })),
+    notes: XOXO.sortNotes(read_('notes').filter(n => n.group === groupId)).map(clientNote_)
+  };
 }
 
 /** Saves "My group". Gordon gets a heads-up when emails change. */
@@ -566,7 +619,8 @@ function api_saveGroup(p) {
     const changed = saveMembers_(p.id, p.members || []);
     if (changed.length) headsUp_('Emails changed for ' + name, changed);
     log_('group saved', name, '', 0, changed.length ? 'Emails changed' : '');
-    return { ok: true };
+    // Sends the fresh page data back in the same trip, so the page doesn't make two more calls after saving.
+    return { ok: true, group: groupData_(p.id), boot: bootData_() };
   }));
 }
 
@@ -818,6 +872,12 @@ function dailyJob() {
     });
   }
 
+  // Mondays: this week's lineup and the Sundays that could use someone, in #xoxo-planning.
+  if (XOXO.dayOfWeek(today) === 1 && !keys['monday|' + today]) {
+    discord_('planning', { content: mondayPost_() });
+    log_('monday post', '', '', 0, today, 'monday|' + today);
+  }
+
   // Holiday meals: post dishes nobody has picked, a few days before.
   const dishDays = +s['Holiday dish check days before'] || 3;
   upcoming.filter(e => e.type === 'holiday meal' && XOXO.daysBetween(today, e.date) === dishDays).forEach(e => {
@@ -903,6 +963,32 @@ function planWeek_(monday) {
     log_('backup removed', '', rows.map(e => e.id).join(', '), 0, 'Week of ' + monday + ' is covered or skipped');
   }
 }
+
+/** The Monday note in #xoxo-planning. Names and days only, never emails or dietary notes. */
+function mondayPost_() {
+  const data = upcomingData_(6);
+  const lines = ['📋 **This week with Grandma**'];
+  const week = data.weeks[0];
+  const planned = week.entries.filter(e => e.status !== 'open');
+  if (planned.length) planned.forEach(e => lines.push('• ' + XOXO.shortDate(e.date) + ' at ' + e.time + ': ' + e.label + (e.where ? ', ' + e.where.charAt(0).toLowerCase() + e.where.slice(1) : '') + (e.closed ? ' (closed)' : '')));
+  else if (week.grandmaAway) lines.push('• Grandma is away this Sunday.');
+  else lines.push('• Nobody has ' + week.sundayLabel + ' yet.');
+
+  const help = data.weeks.filter(w => w.need === 'open' || (w.need === 'backup' && w.backupsAway.length));
+  if (help.length) {
+    lines.push('', '🙋 **Sundays that could use you**');
+    help.forEach(w => lines.push('• ' + w.sundayLabel + ': ' + (w.need === 'open'
+      ? 'nobody has it yet.'
+      : XOXO.joinNames(w.backupsAway) + (manyPeople_(w.backupsAway) ? ' are' : ' is') + ' away, so ' + XOXO.joinNames(w.backupsFree) + (manyPeople_(w.backupsFree) ? ' have' : ' has') + ' it as a backup.')));
+  }
+  const plainBackups = data.weeks.filter(w => w.need === 'backup' && !w.backupsAway.length).length;
+  if (plainBackups) lines.push('', 'Plus ' + plainBackups + ' backup Sunday' + (plainBackups === 1 ? '' : 's') + ' in the next 6 weeks that anyone can claim.');
+  lines.push('', 'Claim a day here: ' + appLink_());
+  return lines.join('\n');
+}
+
+/** "Ada & Ben are", "Cal is": a group name with & or "and" in it, or several groups, takes "are". */
+function manyPeople_(names) { return names.length > 1 || /&| and /.test(names[0] || ''); }
 
 function postOpenSunday_(sunday) {
   const key = 'open|' + sunday;
@@ -997,6 +1083,18 @@ function cardData_(e, groups) {
     meal: e.meal, surprise: e.surprise, holidayName: e.title, grandmaSupplies: supplies,
     guestName: guestWelcome_(e)
   };
+}
+
+/** Menu: sends Grandma's invitation for the next hug or kiss in the coming week right away, instead of waiting for its usual day. */
+function sendNextCardNow() {
+  const s = settings_();
+  const today = today_();
+  const next = read_('entries').filter(e => e.date >= today && XOXO.daysBetween(today, e.date) <= 7 && (e.status === 'claimed' || e.status === 'backup') && !e.cardSent).sort(byDate_)[0];
+  if (!next) { alert_('No hug or kiss in the next 7 days is waiting for Grandma\'s card.'); return; }
+  const groups = groupsById_();
+  sendGrandmaCard_(next, groups, s);
+  updateRow_('entries', next._row, { cardSent: today });
+  alert_('Sent Grandma\'s card for ' + XOXO.longDate(next.date) + '.' + (isTest_() ? ' Test mode is on, so it went to the test channel.' : ''));
 }
 
 function sendGrandmaCard_(e, groups, s) {
@@ -1177,7 +1275,15 @@ function discord_(channel, payload, force) {
   const s = settings_();
   const body = Object.assign({ username: APP_NAME, allowed_mentions: { parse: [], users: s["Grandma's Discord user ID"] ? [String(s["Grandma's Discord user ID"])] : [] } }, payload);
   try {
-    const res = UrlFetchApp.fetch(url, { method: 'post', contentType: 'application/json', payload: JSON.stringify(body), muteHttpExceptions: true });
+    // Discord answers 429 when posts come too fast (seen Dec 21). It says how long to wait, so wait and try again, up to 3 tries.
+    let res;
+    for (let tries = 0; tries < 3; tries++) {
+      res = UrlFetchApp.fetch(url, { method: 'post', contentType: 'application/json', payload: JSON.stringify(body), muteHttpExceptions: true });
+      if (res.getResponseCode() !== 429) break;
+      let wait = 2;
+      try { wait = Number(JSON.parse(res.getContentText()).retry_after) || 2; } catch (e2) { }
+      Utilities.sleep(Math.min(10, Math.max(0.5, wait)) * 1000);
+    }
     if (res.getResponseCode() >= 300) { log_('discord error', channel, '', 0, 'Code ' + res.getResponseCode()); return false; }
     return true;
   } catch (err) {
@@ -1403,7 +1509,8 @@ function clientEntry_(e, groups) {
     kind: e.kind || XOXO.kindFor(hosts, e.type), status: e.status, label: label,
     placeType: e.placeType, placeName: e.placeName, address: e.address,
     ride: e.ride, driver: e.driver, pickup: e.pickup, meal: e.meal, surprise: yes_(e.surprise),
-    coming: XOXO.splitList(e.coming), notes: e.notes, theme: e.theme, guestWelcome: yes_(e.guestWelcome)
+    coming: XOXO.splitList(e.coming), notes: e.notes, theme: e.theme, guestWelcome: yes_(e.guestWelcome),
+    closed: yes_(e.closed, false)
   };
 }
 

@@ -7,14 +7,24 @@ const css = fs.readFileSync(dir + '/Stylesheet.html', 'utf8');
 const html = fs.readFileSync(dir + '/Index.html', 'utf8').replace("<?!= include('Stylesheet'); ?>", css).replace("<?!= include('JavaScript'); ?>", '');
 const calls = [];
 const today = '2026-12-18';
+const upcomingFx = { today,
+  nextUp: { id: 'e9', date: '2026-12-20', dateLabel: 'Sunday, December 20', time: '4:00 PM', label: 'Hug: Ada & Ben', where: "At Ada & Ben's", closed: true, hosts: ['g2'], status: 'claimed' },
+  weeks: [
+    { monday: '2026-12-14', sunday: '2026-12-20', sundayLabel: 'Sunday, December 20', entries: [{ id: 'e9', date: '2026-12-20', time: '4:00 PM', label: 'Hug: Ada & Ben', where: "At Ada & Ben's", closed: true, hosts: ['g2'], status: 'claimed' }], covered: true, need: null, backupsAway: [], backupsFree: [], grandmaAway: false },
+    { monday: '2026-12-21', sunday: '2026-12-27', sundayLabel: 'Sunday, December 27', entries: [{ id: 'e10', date: '2026-12-27', time: '4:00 PM', label: 'Hug: Cal, Dee & Eli (backup)', where: "At Cal, Dee & Eli's", hosts: ['g1'], status: 'backup' }], covered: false, need: 'backup', backupsAway: ['Ada & Ben'], backupsFree: ['Cal, Dee & Eli'], grandmaAway: false },
+    { monday: '2026-12-28', sunday: '2027-01-03', sundayLabel: 'Sunday, January 3', entries: [], covered: false, need: 'open', backupsAway: ['Ada & Ben', 'Cal, Dee & Eli'], backupsFree: [], grandmaAway: false },
+    { monday: '2027-01-04', sunday: '2027-01-10', sundayLabel: 'Sunday, January 10', entries: [], covered: false, need: 'backup', backupsAway: [], backupsFree: ['Ada & Ben', 'Cal, Dee & Eli'], grandmaAway: false }
+  ] };
 const fixtures = {
-  api_bootstrap: () => ({ today, groups: [{ id: 'g1', name: 'Cal, Dee & Eli' }, { id: 'g2', name: 'Ada & Ben' }], holidays: [{ id: 'h1', title: 'Christmas' }], themes: [{ key: 'sunday supper', label: 'Sunday supper', emoji: '🍲' }], testMode: true, defaultTime: '4:00 PM', backupGroups: ['g1', 'g2'], grandmaGuest: 'Pat' }),
-  api_getMonth: () => ({ today, label: 'December 2026', days: [{ date: '2026-12-20', label: 'Sun Dec 20', entries: [{ id: 'e1', status: 'backup', hosts: ['g1'], hostNames: ['Cal'], label: 'Cal (backup)', time: '4:00 PM', type: 'dinner', placeType: 'home' }], away: [], holidays: [] }] }),
+  api_upcoming: () => upcomingFx,
+  api_bootstrap: () => ({ today, groups: [{ id: 'g1', name: 'Cal, Dee & Eli', people: ['Cal', 'Dee', 'Eli'] }, { id: 'g2', name: 'Ada & Ben', people: [] }], holidays: [{ id: 'h1', title: 'Christmas' }], themes: [{ key: 'sunday supper', label: 'Sunday supper', emoji: '🍲' }], testMode: true, defaultTime: '4:00 PM', backupGroups: ['g1', 'g2'], grandmaGuest: 'Pat', upcoming: upcomingFx }),
+  api_getMonth: () => ({ today, label: 'December 2026', days: [{ date: '2026-12-20', label: 'Sun Dec 20', entries: [{ id: 'e1', status: 'backup', hosts: ['g1'], hostNames: ['Cal'], label: 'Cal (backup)', time: '4:00 PM', type: 'dinner', placeType: 'home' }, { id: 'e9', status: 'claimed', closed: true, hosts: ['g2'], hostNames: ['Ada & Ben'], label: 'Hug: Ada & Ben', time: '4:00 PM', type: 'dinner', placeType: 'home', coming: [] }], away: [], holidays: [] }] }),
   api_getFormData: (date, gids, entryId) => entryId ? Object.assign(fixtures.api_getFormData(), { entry: { id: 'e2', hosts: ['g1', 'g2'], time: '5:00 PM', placeType: 'home', coming: [], type: 'dinner', title: '', meal: '', notes: '', theme: '' } }) : ({ date: '2026-12-20', dateLabel: 'Sunday, December 20', entry: null, groups: [{ id: 'g1', name: 'Cal', address: '' }, { id: 'g2', name: 'Ada', address: '' }], membersByGroup: { g1: ['Eli'], g2: ['Ada'] }, recentMeals: [], warnings: [], sunsetMin: 1050, rideNudgeAfter: 'sunset', lengthHours: 2, defaultTime: '4:00 PM' }),
   api_notesFor: () => [{ person: 'Eli', note: 'test', kind: 'preference', label: '💬 Preference' }, { person: 'Grandma', note: 'test', kind: 'allergy', label: '⚠️ Allergy' }],
   api_saveEntry: () => ({ ok: true }),
   api_getGroup: () => ({ group: { name: 'Cal', address: '', reminders: '7', rundown: true, theme: '' }, members: [{ id: 'm1', name: 'Eli' }], blackouts: [{ id: 'b1', start: '2026-12-24', end: '2026-12-24', note: '' }], notes: [] }),
   api_deleteBlackout: () => ({ ok: true }),
+  api_saveGroup: () => ({ ok: true, group: { group: { name: 'Cal', address: '', reminders: '7', rundown: true, theme: '' }, members: [{ id: 'm1', name: 'Eli', email: 'eli@example.com' }], blackouts: [{ id: 'b1', start: '2026-12-24', end: '2026-12-24', note: '' }], notes: [] }, boot: fixtures.api_bootstrap() }),
   api_getHoliday: () => ({ entry: { id: 'h1', date: '2026-12-26', hosts: ['g2'], title: 'Christmas', placeType: 'home', placeName: "Hal's house", hostNames: ['Hal'], dateLabel: 'Dec 26', time: '3:00 PM' }, notes: [], total: 4, headcounts: [], membersByGroup: { g1: ['Eli'] }, dishes: [{ id: 'd1', dish: 'Empanadas', group: '' }] }),
   api_claimDish: () => ({ ok: true }),
   api_updateHoliday: () => ({ ok: true }),
@@ -77,14 +87,19 @@ const check = (cond, msg) => { if (!cond) throw new Error('FAIL: ' + msg); conso
   check(calls.filter(c => c[0] === 'api_saveEntry').pop()[1][0].guestWelcome === true, 'save sends guest welcome');
   click($('#tabbar [data-act="settings"]'));
   check(/Settings/.test($('h1').textContent) && $('#tabbar [data-tab="settings"]').getAttribute('aria-current') === 'page', 'Settings tab opens Settings');
+  check(/Cal, Dee, Eli: emails/.test($('[data-act="myGroup"]').textContent), 'My group button names the people');
   click($('[data-act="myGroup"]')); await tick();
+  check(/People in your group/.test($('main').textContent) && /change your own email/i.test($('main').textContent), 'My group explains changing your own email');
   const before = w.document.querySelectorAll('.mrow').length;
   click($('[data-act="addPerson"]'));
   check(w.document.querySelectorAll('.mrow').length === before + 1, 'add person');
   click(w.document.querySelectorAll('[data-act="removePerson"]')[1]);
   check(w.document.querySelectorAll('.mrow').length === before, 'remove person');
+  const gBefore = calls.filter(c => c[0] === 'api_getGroup').length, bBefore = calls.filter(c => c[0] === 'api_bootstrap').length;
+  click($('[data-act="saveGroup"]')); await tick(); await tick();
+  check(calls.filter(c => c[0] === 'api_getGroup').length === gBefore && calls.filter(c => c[0] === 'api_bootstrap').length === bBefore && $('.me') && $('.me').value === 'eli@example.com', 'save my group is one trip and shows the saved emails');
   click($('[data-act="deleteBlackout"]')); await tick(); await tick();
-  check(calls.filter(c => c[0] === 'api_getGroup').length === 2, 'delete busy date refreshes My group');
+  check(calls.filter(c => c[0] === 'api_getGroup').length === gBefore + 1, 'delete busy date refreshes My group');
   click($('main [data-act="settings"]')); click($('[data-act="grandmaInfo"]')); await tick();
   check([...w.document.querySelectorAll('#hk option')].some(o => o.value === 'anniversary'), 'anniversary is a date kind');
   click($('#appbar .brand')); await tick();
@@ -114,5 +129,34 @@ const check = (cond, msg) => { if (!cond) throw new Error('FAIL: ' + msg); conso
   click($('[data-act="saveForm"]')); await tick();
   const mv = calls.filter(c => c[0] === 'api_saveEntry').pop();
   check(mv[1][0].id === 'e2' && mv[1][0].date === '2026-12-22', 'saving the edit sends the new date');
+  w.eval('pickGroup()');
+  const picks = [...w.document.querySelectorAll('main [data-act="setGroup"]')];
+  check(/Cal, Dee, Eli/.test(picks[0].querySelector('small').textContent) && !picks[1].querySelector('small'), 'group picker lists each group\'s people');
+  // Next up, Sundays to claim, the 8-week list and closed hugs
+  w.eval('home()'); await tick(); await tick();
+  check(/Next dinner with Grandma/.test($('.nextup').textContent) && /Sunday, December 20 at 4:00 PM/.test($('.nextup').textContent) && /🔒/.test($('.nextup').textContent), 'home shows Next up with the closed mark');
+  const rows = [...w.document.querySelectorAll('.claim')];
+  check(/Ada &amp; Ben are away\. Cal, Dee &amp; Eli have it as a backup\./.test(rows[0].innerHTML) && rows[0].classList.contains('hot'), 'a Sunday with a backup group away is highlighted and says who');
+  check(/Nobody has it yet/.test(rows[1].textContent) && rows[1].classList.contains('hot'), 'an open Sunday is highlighted');
+  check(!rows[2].classList.contains('hot') && /unless someone claims it/.test(rows[2].textContent), 'a plain backup Sunday is listed, not highlighted');
+  check(w.document.querySelector('.intro') && $('#nextup').compareDocumentPosition($('.intro')) & 4, 'Next up comes before the intro');
+  click(rows[0].querySelector('[data-act="openForm"]')); await tick(); await tick();
+  check(/Give a hug/.test($('h1').textContent), 'Claim opens the hug form');
+  check($('#closed') && !$('#closed').checked, 'form has an unticked Keep it closed box');
+  $('#closed').checked = true;
+  click($('[data-act="saveForm"]')); await tick();
+  check(calls.filter(c => c[0] === 'api_saveEntry').pop()[1][0].closed === true, 'save sends closed');
+  w.eval('home()'); await tick(); await tick();
+  click($('[data-act="upcoming"]')); await tick(); await tick();
+  check(/next 8 weeks/.test($('h1').textContent) && w.document.querySelectorAll('.week').length === 4, 'the 8-week list opens with a section per week');
+  check(/Week of Dec 14/.test($('.week h2').textContent) && $('.week .row'), 'weeks are labeled and dinners are listed');
+  click($('.week .row')); await tick(); await tick();
+  check(/Sun Dec 20/.test($('h1').textContent), 'a dinner in the list opens its day');
+  const closedCard = [...w.document.querySelectorAll('.card')].find(c => /Ada &amp; Ben/.test(c.innerHTML));
+  check(closedCard && !closedCard.querySelector('[data-act="join"]') && /Closed/.test(closedCard.textContent), 'a closed hug has no Join button');
+  click($('#tabbar [data-tab="calendar"]')); await tick();
+  check($('main [data-act="upcoming"]'), 'calendar links to the list');
+  w.eval("openForm({ entryId: 'e2' })"); await tick(); await tick();
+  check(/Who's coming with/.test($('main').textContent), 'editing a kiss shows its groups');
   check(errors.length === 0, 'no page errors ' + errors.join(';'));
 })().catch(e => { console.error(e.message); process.exit(1); });
