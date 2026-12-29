@@ -141,7 +141,7 @@ function pickGroup() {
   show(`${intro()}
     ${headingHelp('h2', 'Which group are you?', 'group')}
     <p class="muted">Your phone will remember this. You can change it any time.</p>
-    ${S.boot.groups.map(g => `<button class="big alt" ${act('setGroup', { id: g.id })}>${esc(g.name)}</button>`).join('')}
+    ${S.boot.groups.map(g => `<button class="big alt" ${act('setGroup', { id: g.id })}>${esc(g.name)}${(g.people || []).length ? `<small>${esc(g.people.join(', '))}</small>` : ''}</button>`).join('')}
     <p class="muted">Not listed? <button class="link"${act('addGroup')}>Add your group</button></p>`);
 }
 function setGroup(id) { S.group = id; localStorage.setItem('xoxo-group', id); home(); }
@@ -368,7 +368,7 @@ function saveForm() {
 // ---------- settings ----------
 function settings() {
   show(`<h1>⚙️ Settings</h1>
-    <button class="big alt" ${act('myGroup')}>👪 My group<small>People, emails, home address, busy dates</small></button>
+    <button class="big alt" ${act('myGroup')}>👪 My group<small>${esc(((S.boot.groups.find(g => g.id === S.group) || {}).people || []).join(', ') || 'People')}: emails, home address, busy dates</small></button>
     <button class="big alt" ${act('grandmaInfo')}>👵 Grandma info<small>Her away dates, notes and holidays</small></button>
     <button class="big alt" ${act('planHoliday')}>🎉 Plan a holiday meal<small>One big kiss with a dish sign-up</small></button>
     <button class="big alt"${act('addGroup')}>➕ Add your group<small>For grandkids starting their own group</small></button>
@@ -377,23 +377,24 @@ function settings() {
 
 let G = null;
 function myGroup() {
-  call('api_getGroup', S.group).then(d => {
-    G = d;
-    const g = d.group;
-    const rem = ['7', '7, 1', '7, 3, 1', '3', '1', 'none'];
-    show(`${back('Settings', 'settings')}<h1>${esc(g.name)}</h1>
-      <label for="gn">Group name</label><input type="text" id="gn" value="${esc(g.name)}">
-      <label for="ga">Home address</label><input type="text" id="ga" value="${esc(g.address)}">
-      <label for="gr">Reminder emails</label><select id="gr">${rem.map(r => `<option value="${r}" ${r === g.reminders ? 'selected' : ''}>${r === 'none' ? 'None (monthly rundown only)' : r + ' days before'}</option>`).join('')}</select>
-      <label class="check"><input type="checkbox" id="grd" ${g.rundown ? 'checked' : ''}> Get the monthly rundown email</label>
-      <label for="gt">Favorite invitation theme</label><select id="gt">${themeOptions(g.theme)}</select>
-      ${headingHelp('h2', 'People', 'reminders')}<p class="muted">Emails get reminders and calendar invites. Kids can be listed without an email.</p>
-      <div id="mem">${d.members.map(memberRow).join('')}</div>
-      <button${act('addPerson')}>+ Add a person</button>
-      <button class="big"${act('saveGroup')}>Save my group</button>
-      ${headingHelp('h2', 'Busy dates', 'busy')}${blackoutList(d.blackouts, 'myGroup')}${blackoutForm(S.group, 'myGroup')}
-      ${headingHelp('h2', 'Dietary notes', 'notes')}${notesBlock(d.notes, d.members.map(m => m.name), S.group, 'myGroup')}`, 'settings');
-  });
+  call('api_getGroup', S.group).then(renderMyGroup);
+}
+function renderMyGroup(d) {
+  G = d;
+  const g = d.group;
+  const rem = ['7', '7, 1', '7, 3, 1', '3', '1', 'none'];
+  show(`${back('Settings', 'settings')}<h1>${esc(g.name)}</h1>
+    <label for="gn">Group name</label><input type="text" id="gn" value="${esc(g.name)}">
+    <label for="ga">Home address</label><input type="text" id="ga" value="${esc(g.address)}">
+    <label for="gr">Reminder emails</label><select id="gr">${rem.map(r => `<option value="${r}" ${r === g.reminders ? 'selected' : ''}>${r === 'none' ? 'None (monthly rundown only)' : r + ' days before'}</option>`).join('')}</select>
+    <label class="check"><input type="checkbox" id="grd" ${g.rundown ? 'checked' : ''}> Get the monthly rundown email</label>
+    <label for="gt">Favorite invitation theme</label><select id="gt">${themeOptions(g.theme)}</select>
+    ${headingHelp('h2', 'People in your group', 'reminders')}<p class="muted">Everyone in ${esc(g.name)}, you included. To change your own email, edit it here and tap Save my group. Emails get reminders and calendar invites. Kids can be listed without an email.</p>
+    <div id="mem">${d.members.map(memberRow).join('')}</div>
+    <button${act('addPerson')}>+ Add a person</button>
+    <button class="big"${act('saveGroup')}>Save my group</button>
+    ${headingHelp('h2', 'Busy dates', 'busy')}${blackoutList(d.blackouts, 'myGroup')}${blackoutForm(S.group, 'myGroup')}
+    ${headingHelp('h2', 'Dietary notes', 'notes')}${notesBlock(d.notes, d.members.map(m => m.name), S.group, 'myGroup')}`, 'settings');
 }
 function memberRow(m) {
   return `<div class="card mrow" data-id="${esc(m.id || '')}"><input type="text" class="mn" placeholder="Name" value="${esc(m.name || '')}">
@@ -406,7 +407,7 @@ function readMembers() {
 }
 function saveGroup() {
   call('api_saveGroup', { id: S.group, name: val('gn'), address: val('ga'), reminders: val('gr'), rundown: checked('grd'), theme: val('gt'), members: readMembers() })
-    .then(() => call('api_bootstrap')).then(b => { S.boot = b; toast('Saved.'); myGroup(); });
+    .then(r => { S.boot = r.boot; toast('Saved.'); renderMyGroup(r.group); });
 }
 function blackoutList(list, refresh) {
   return list.length ? list.map(b => `<div class="card">${esc(b.start)}${b.end !== b.start ? ' to ' + esc(b.end) : ''}${b.note ? ' · ' + esc(b.note) : ''}

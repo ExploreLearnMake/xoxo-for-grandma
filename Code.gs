@@ -66,6 +66,7 @@ function onOpen() {
     .addItem('Send a test Discord post', 'sendTestPost')
     .addItem('Plan backup Sundays now', 'nightlyJob')
     .addItem('Run today\'s reminders now', 'dailyJob')
+    .addItem('Send Grandma\'s card for the next dinner now', 'sendNextCardNow')
     .addToUi();
 }
 
@@ -179,27 +180,31 @@ function notesHtml_(notes) {
 // =====================================================================
 
 function api_bootstrap() {
-  return wrap_(() => {
-    const s = settings_();
-    const today = today_();
-    const groups = read_('groups').filter(g => yes_(g.active, true));
-    const upcoming = read_('entries')
-      // Only holiday meals that use the app's sign-up get a front-page button.
-      .filter(e => e.type === 'holiday meal' && e.status === 'claimed' && e.date >= today && XOXO.daysBetween(today, e.date) <= 60)
-      .filter(e => read_('signups').some(r => r.entry === e.id))
-      .sort(byDate_)
-      .map(e => ({ id: e.id, date: e.date, title: e.title || 'Holiday meal' }));
-    return {
-      today: today,
-      groups: groups.map(g => ({ id: g.id, name: g.name, kind: g.kind })),
-      backupGroups: backupGroups_(s, groups),
-      grandmaGuest: s["Grandma's guest"] || '',
-      defaultTime: s['Default time'] || '4:00 PM',
-      themes: Object.keys(XOXO.THEMES).map(k => ({ key: k, label: XOXO.THEMES[k].label, emoji: XOXO.THEMES[k].emoji })),
-      holidays: upcoming,
-      testMode: isTest_()
-    };
-  });
+  return wrap_(() => bootData_());
+}
+
+/** What every page needs: groups with their people's first names, settings, holiday buttons. */
+function bootData_() {
+  const s = settings_();
+  const today = today_();
+  const groups = read_('groups').filter(g => yes_(g.active, true));
+  const upcoming = read_('entries')
+    // Only holiday meals that use the app's sign-up get a front-page button.
+    .filter(e => e.type === 'holiday meal' && e.status === 'claimed' && e.date >= today && XOXO.daysBetween(today, e.date) <= 60)
+    .filter(e => read_('signups').some(r => r.entry === e.id))
+    .sort(byDate_)
+    .map(e => ({ id: e.id, date: e.date, title: e.title || 'Holiday meal' }));
+  return {
+    today: today,
+    // People's names (never emails) show on "Which group are you?", so nobody has to guess who is in a group from its name.
+    groups: groups.map(g => ({ id: g.id, name: g.name, kind: g.kind, people: read_('members').filter(m => m.group === g.id).map(m => m.name).filter(String) })),
+    backupGroups: backupGroups_(s, groups),
+    grandmaGuest: s["Grandma's guest"] || '',
+    defaultTime: s['Default time'] || '4:00 PM',
+    themes: Object.keys(XOXO.THEMES).map(k => ({ key: k, label: XOXO.THEMES[k].label, emoji: XOXO.THEMES[k].emoji })),
+    holidays: upcoming,
+    testMode: isTest_()
+  };
 }
 
 /** Everything the month view needs for one month. */
@@ -538,18 +543,20 @@ function api_handOff(id, fromGroup, toGroup) {
 
 /** One group's settings, members, blackouts and their opt-in notes. */
 function api_getGroup(groupId) {
-  return wrap_(() => {
-    const groups = groupsById_();
-    const g = groups[groupId];
-    if (!g) throw new Error('Group not found.');
-    return {
-      group: { id: g.id, name: g.name, address: g.address || '', reminders: String(g.reminders || '7'), rundown: yes_(g.rundown, true), theme: g.theme || '' },
-      members: read_('members').filter(m => m.group === groupId).map(m => ({ id: m.id, name: m.name, email: m.email, notices: yes_(m.notices, true) })),
-      blackouts: read_('blackouts').filter(b => b.who === groupId && (b.end || b.start) >= today_()).sort((a, b) => a.start < b.start ? -1 : 1)
-        .map(b => ({ id: b.id, start: b.start, end: b.end || b.start, note: b.note })),
-      notes: XOXO.sortNotes(read_('notes').filter(n => n.group === groupId)).map(clientNote_)
-    };
-  });
+  return wrap_(() => groupData_(groupId));
+}
+
+function groupData_(groupId) {
+  const groups = groupsById_();
+  const g = groups[groupId];
+  if (!g) throw new Error('Group not found.');
+  return {
+    group: { id: g.id, name: g.name, address: g.address || '', reminders: String(g.reminders || '7'), rundown: yes_(g.rundown, true), theme: g.theme || '' },
+    members: read_('members').filter(m => m.group === groupId).map(m => ({ id: m.id, name: m.name, email: m.email, notices: yes_(m.notices, true) })),
+    blackouts: read_('blackouts').filter(b => b.who === groupId && (b.end || b.start) >= today_()).sort((a, b) => a.start < b.start ? -1 : 1)
+      .map(b => ({ id: b.id, start: b.start, end: b.end || b.start, note: b.note })),
+    notes: XOXO.sortNotes(read_('notes').filter(n => n.group === groupId)).map(clientNote_)
+  };
 }
 
 /** Saves "My group". Gordon gets a heads-up when emails change. */
@@ -566,7 +573,8 @@ function api_saveGroup(p) {
     const changed = saveMembers_(p.id, p.members || []);
     if (changed.length) headsUp_('Emails changed for ' + name, changed);
     log_('group saved', name, '', 0, changed.length ? 'Emails changed' : '');
-    return { ok: true };
+    // Sends the fresh page data back in the same trip, so the page doesn't make two more calls after saving.
+    return { ok: true, group: groupData_(p.id), boot: bootData_() };
   }));
 }
 
@@ -999,6 +1007,18 @@ function cardData_(e, groups) {
   };
 }
 
+/** Menu: sends Grandma's invitation for the next hug or kiss in the coming week right away, instead of waiting for its usual day. */
+function sendNextCardNow() {
+  const s = settings_();
+  const today = today_();
+  const next = read_('entries').filter(e => e.date >= today && XOXO.daysBetween(today, e.date) <= 7 && (e.status === 'claimed' || e.status === 'backup') && !e.cardSent).sort(byDate_)[0];
+  if (!next) { alert_('No hug or kiss in the next 7 days is waiting for Grandma\'s card.'); return; }
+  const groups = groupsById_();
+  sendGrandmaCard_(next, groups, s);
+  updateRow_('entries', next._row, { cardSent: today });
+  alert_('Sent Grandma\'s card for ' + XOXO.longDate(next.date) + '.' + (isTest_() ? ' Test mode is on, so it went to the test channel.' : ''));
+}
+
 function sendGrandmaCard_(e, groups, s) {
   const card = XOXO.grandmaCard(cardData_(e, groups));
   const theme = XOXO.themeFor(e.theme, e.type);
@@ -1177,7 +1197,15 @@ function discord_(channel, payload, force) {
   const s = settings_();
   const body = Object.assign({ username: APP_NAME, allowed_mentions: { parse: [], users: s["Grandma's Discord user ID"] ? [String(s["Grandma's Discord user ID"])] : [] } }, payload);
   try {
-    const res = UrlFetchApp.fetch(url, { method: 'post', contentType: 'application/json', payload: JSON.stringify(body), muteHttpExceptions: true });
+    // Discord answers 429 when posts come too fast (seen Dec 21). It says how long to wait, so wait and try again, up to 3 tries.
+    let res;
+    for (let tries = 0; tries < 3; tries++) {
+      res = UrlFetchApp.fetch(url, { method: 'post', contentType: 'application/json', payload: JSON.stringify(body), muteHttpExceptions: true });
+      if (res.getResponseCode() !== 429) break;
+      let wait = 2;
+      try { wait = Number(JSON.parse(res.getContentText()).retry_after) || 2; } catch (e2) { }
+      Utilities.sleep(Math.min(10, Math.max(0.5, wait)) * 1000);
+    }
     if (res.getResponseCode() >= 300) { log_('discord error', channel, '', 0, 'Code ' + res.getResponseCode()); return false; }
     return true;
   } catch (err) {
