@@ -29,6 +29,9 @@ const fixtures = {
   api_claimDish: () => ({ ok: true }),
   api_updateHoliday: () => ({ ok: true }),
   api_cancelEntry: () => ({ ok: true }),
+  api_moveOptions: () => ({ options: [{ date: '2027-01-24', label: 'Sunday, January 24', hot: true, why: 'Ada & Ben are away, so only Cal has it.' }, { date: '2027-01-31', label: 'Sunday, January 31', hot: false, why: 'Only the backup groups have it.' }] }),
+  api_moveEntry: () => ({ ok: true }),
+  api_dropEntry: () => ({ ok: true }),
   api_getGrandma: () => ({ blackouts: [], notes: [], holidays: [] })
 };
 const dom = new JSDOM(html, { runScripts: 'outside-only', url: 'https://example.org/' });
@@ -158,5 +161,35 @@ const check = (cond, msg) => { if (!cond) throw new Error('FAIL: ' + msg); conso
   check($('main [data-act="upcoming"]'), 'calendar links to the list');
   w.eval("openForm({ entryId: 'e2' })"); await tick(); await tick();
   check(/Who's coming with/.test($('main').textContent), 'editing a kiss shows its groups');
+  // Claim as a hug or a kiss
+  const fd0 = fixtures.api_getFormData;
+  fixtures.api_getFormData = (...a) => Object.assign(fd0(...a), { backupHosts: ['g1', 'g2'] });
+  w.eval("openForm({ date: '2026-12-20', mode: 'claim' })"); await tick(); await tick();
+  check(/Plan a kiss/.test($('h1').textContent) && $('input[name=fk][value=kiss]').checked, 'claiming a shared backup Sunday starts as a kiss');
+  check($('.partner[value=g2]').checked && !$('#partners-box').classList.contains('hidden') && /You share this backup Sunday with Ada &amp; Ben/.test($('main').innerHTML), 'the other backup group is checked, with the reason');
+  click($('[data-act="saveForm"]')); await tick();
+  check(JSON.stringify(calls.filter(c => c[0] === 'api_saveEntry').pop()[1][0].hosts) === '["g1","g2"]', 'the kiss saves both groups');
+  w.eval("openForm({ date: '2026-12-20', mode: 'claim' })"); await tick(); await tick();
+  const hug = $('input[name=fk][value=hug]'); hug.checked = true; hug.dispatchEvent(new w.Event('change', { bubbles: true })); await tick();
+  check(/Give a hug/.test($('h1').textContent) && $('#partners-box').classList.contains('hidden'), 'picking a hug hides the other groups');
+  click($('[data-act="saveForm"]')); await tick();
+  check(JSON.stringify(calls.filter(c => c[0] === 'api_saveEntry').pop()[1][0].hosts) === '["g1"]', 'the hug saves just our group');
+  fixtures.api_getFormData = fd0;
+  w.eval("openForm({ date: '2026-12-20', mode: 'claim' })"); await tick(); await tick();
+  check(/Give a hug/.test($('h1').textContent) && $('input[name=fk][value=hug]').checked, 'claiming any other day starts as a hug');
+  const kiss = $('input[name=fk][value=kiss]'); kiss.checked = true; kiss.dispatchEvent(new w.Event('change', { bubbles: true })); await tick();
+  check(/Plan a kiss/.test($('h1').textContent) && !$('#partners-box').classList.contains('hidden'), 'switching to a kiss shows the groups to pick');
+  // Move instead of drop or cancel
+  w.eval("drop('e5', false)"); await tick(); await tick();
+  check(/Can't make it/.test($('h1').textContent) && w.document.querySelectorAll('main .claim').length === 2 && $('main .claim').classList.contains('hot'), 'drop offers Sundays to move to');
+  check($('[data-act="confirmDrop"]') && /pick a day later/.test($('main').textContent), 'a plain drop is still there');
+  click($('[data-act="moveTo"]')); await tick(); await tick();
+  const mvE = calls.filter(c => c[0] === 'api_moveEntry').pop();
+  check(mvE && mvE[1][0] === 'e5' && mvE[1][1] === 'g1' && mvE[1][2] === '2027-01-24', 'Move here moves the entry');
+  w.eval("drop('e5', false)"); await tick(); await tick();
+  click($('[data-act="confirmDrop"]')); await tick(); await tick();
+  check(calls.filter(c => c[0] === 'api_dropEntry').length === 1, 'Drop this day still drops');
+  w.eval("cancelEntry('e2', 'renderMonth')"); await tick(); await tick();
+  check(w.document.querySelectorAll('main [data-act="moveTo"]').length === 2 && $('[data-act="confirmCancel"]') && /Or cancel it/.test($('main').textContent), 'cancel for everyone offers Sundays and keeps the cancel');
   check(errors.length === 0, 'no page errors ' + errors.join(';'));
 })().catch(e => { console.error(e.message); process.exit(1); });

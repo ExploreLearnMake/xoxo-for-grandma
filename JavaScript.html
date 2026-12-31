@@ -200,7 +200,7 @@ function joinNames(a) { return a.length < 2 ? (a[0] || '') : a.slice(0, -1).join
 function claimRow(w) {
   const hot = w.need === 'open' || w.backupsAway.length > 0;
   return `<div class="claim${hot ? ' hot' : ''}"><div><b>${esc(w.sundayLabel)}</b><br><span class="muted">${esc(whyClaim(w))}</span></div>
-    <button class="primary"${act('openForm', { date: w.sunday, mode: 'hug' })} aria-label="Claim ${esc(w.sundayLabel)}">Claim</button></div>`;
+    <button class="primary"${act('openForm', { date: w.sunday, mode: 'claim' })} aria-label="Claim ${esc(w.sundayLabel)}">Claim</button></div>`;
 }
 function entryLine(e) {
   return `${esc(e.label)}${e.closed ? ' <span title="Closed to joining">🔒</span>' : ''}${e.where ? ` · ${esc(e.where)}` : ''}`;
@@ -272,7 +272,7 @@ function dayView(date) {
     let actions = '';
     if (!past) {
       if (e.type === 'holiday meal') actions += `<button class="primary" ${act('openHoliday', { id: e.id })}>Open the sign-up</button>`;
-      if (e.status === 'backup' || e.status === 'open') actions += `<button class="primary"${act('openForm', { date: date, mode: 'hug' })}>Give this hug</button>`;
+      if (e.status === 'backup' || e.status === 'open') actions += `<button class="primary"${act('openForm', { date: date, mode: 'claim' })}>Claim this day</button>`;
       else if (mine) actions += `<button${act('openForm', { entry: e.id })}>Edit or move</button><button${act('handOff', { id: e.id })}>Hand off</button><button class="danger"${act('drop', { id: e.id, many: e.hosts.length > 1 })}>${e.hosts.length > 1 ? 'Leave this kiss' : 'Drop'}</button>`
         + (e.hosts.length > 1 ? `<button class="danger"${act('cancelEntry', { id: e.id, back: 'renderMonth' })}>Cancel for everyone</button>` : '');
       else if (e.status === 'claimed' && e.type !== 'holiday meal' && !e.closed) actions += `<button${act('join', { id: e.id })}>Join (make it a kiss)</button>`;
@@ -298,8 +298,37 @@ function dayView(date) {
 
 function join(id) { call('api_joinEntry', id, S.group).then(() => { toast("You're in. It's a kiss now!"); month(); }); }
 function drop(id, leaving) {
-  if (!confirm(leaving ? 'Take your group off this kiss?' : 'Drop this day? It will be posted so someone else can pick it up.')) return;
-  call('api_dropEntry', id, S.group).then(() => { toast(leaving ? 'Your group is off this kiss.' : 'Dropped. The family has been told in Discord.'); month(); });
+  if (leaving) {
+    if (!confirm('Take your group off this kiss?')) return;
+    call('api_dropEntry', id, S.group).then(() => { toast('Your group is off this kiss.'); month(); });
+    return;
+  }
+  call('api_moveOptions', id, S.group).then(r => {
+    show(`${back('Back', 'renderMonth')}<h1>Can't make it?</h1>
+      ${moveOptionsHtml(id, r.options)}
+      <h2>Or drop it</h2>
+      <p>Not sure when you can go yet? Drop it now and pick a day later. It's posted in #xoxo-planning so someone else can take it.</p>
+      <button class="big danger-big"${act('confirmDrop', { id: id })}>Drop this day</button>
+      <button${act('renderMonth')}>Keep it</button>`, modeTab());
+  });
+}
+function confirmDrop(id) {
+  call('api_dropEntry', id, S.group).then(() => { toast('Dropped. The family has been told in Discord.'); month(); });
+}
+// Sundays that need someone, each with a Move button. Moving keeps the time and details.
+function moveOptionsHtml(id, options) {
+  if (!options || !options.length) return '';
+  return `<h2>Move it to another Sunday</h2>
+    <p class="muted">These Sundays could use someone. Moving keeps your time and details, and everyone on it is told.</p>
+    ${options.map(o => `<div class="claim${o.hot ? ' hot' : ''}"><div><b>${esc(o.label)}</b><br><span class="muted">${esc(o.why)}</span></div>
+      <button class="primary"${act('moveTo', { id: id, date: o.date })} aria-label="Move to ${esc(o.label)}">Move here</button></div>`).join('')}`;
+}
+function moveTo(id, date) {
+  call('api_moveEntry', id, S.group, date).then(() => {
+    toast('Moved. The family has been told.');
+    const q = date.split('-'); S.y = +q[0]; S.m = +q[1];
+    month();
+  });
 }
 function handOff(id) {
   const opts = S.boot.groups.filter(g => g.id !== S.group).map(g => `<option value="${g.id}">${esc(g.name)}</option>`).join('');
@@ -313,12 +342,17 @@ function handOff(id) {
 // A separate screen, not a quick pop-up, because this takes the event away for every group.
 function cancelEntry(id, backTo) {
   const bd = backTo === 'openHoliday' ? { id: id } : {};
-  show(`${back('Back', backTo, bd)}${headingHelp('h1', 'Cancel for everyone?', 'cancel')}
+  const draw = opts => show(`${back('Back', backTo, bd)}${headingHelp('h1', 'Cancel for everyone?', 'cancel')}
+    ${moveOptionsHtml(id, opts)}
+    ${opts.length ? '<h2>Or cancel it</h2>' : ''}
     <p>This takes it off the calendar for every group on it. They each get an email and a note in #xoxo-planning. If Grandma already has her invitation, she gets a short "change of plans" note.</p>
     <p class="muted">Only want your own group off a kiss? Go back and tap <b>Leave this kiss</b> instead.</p>
     <label for="cr">Reason (optional, shared with the family)</label><textarea id="cr" placeholder="For example: Grandma isn't feeling well"></textarea>
     <button class="big danger-big"${act('confirmCancel', { id: id })}>Cancel it for everyone</button>
     <button${act(backTo, bd)}>Keep it</button>`, S.view === 'holiday' ? null : modeTab());
+  // Holiday meals keep their date, so only hugs and kisses get Sundays to move to.
+  if (backTo === 'openHoliday') draw([]);
+  else call('api_moveOptions', id, S.group).then(r => draw(r.options || []));
 }
 function confirmCancel(id) {
   call('api_cancelEntry', id, S.group, val('cr')).then(() => call('api_bootstrap')).then(b => {
@@ -332,8 +366,11 @@ function openForm(o) {
   const groupIds = [S.group];
   call('api_getFormData', o.date || '', groupIds, o.entryId || '').then(d => {
     const e = d.entry;
-    F = { d: d, entryId: o.entryId || '', mode: e ? (e.hosts.length > 1 ? 'kiss' : 'hug') : o.mode, coming: e ? e.coming : null };
-    const hosts = e ? e.hosts : [S.group];
+    // Claiming a backup Sunday your group shares starts as a kiss with the other backup groups.
+    const shared = !e && (d.backupHosts || []).includes(S.group) && d.backupHosts.length > 1 ? d.backupHosts : null;
+    const mode = e ? (e.hosts.length > 1 ? 'kiss' : 'hug') : o.mode === 'claim' ? (shared ? 'kiss' : 'hug') : o.mode;
+    F = { d: d, entryId: o.entryId || '', mode: mode, coming: e ? e.coming : null };
+    const hosts = e ? e.hosts : shared ? [S.group].concat(shared.filter(h => h !== S.group)) : [S.group];
     const myGroup = d.groups.find(g => g.id === hosts[0]) || {};
     const placeType = e ? e.placeType || 'home' : 'home';
     const partners = d.groups.filter(g => g.id !== S.group).map(g => `<label class="check"><input type="checkbox" class="partner" value="${g.id}" ${hosts.includes(g.id) ? 'checked' : ''} data-change="renderComing"> ${esc(g.name)}</label>`).join('');
@@ -343,7 +380,11 @@ function openForm(o) {
       ${e ? `${labelHelp('Date', 'move', 'dt')}<input type="date" id="dt" min="${esc(S.boot.today)}" value="${esc(d.date)}">
         <p class="muted">Changing the date or time moves it for everyone on it.</p>` : ''}
       <label for="t">Time</label><select id="t" data-change="rideNudge">${timeOptions(e ? e.time : d.defaultTime, 9 * 60, 21 * 60)}</select>
-      <div class="${F.mode === 'kiss' || F.entryId ? '' : 'hidden'}"><label>${F.mode === 'kiss' ? `Who's coming with ${esc(groupName(S.group))}?` : 'Add another group (makes it a kiss)'}</label>${partners}</div>
+      ${e ? '' : `<fieldset class="kind"><legend>Who's going?</legend>
+        <label class="check"><input type="radio" name="fk" value="hug" ${F.mode === 'hug' ? 'checked' : ''} data-change="setKind"> 🤗 Just ${esc(groupName(S.group))} (a hug)</label>
+        <label class="check"><input type="radio" name="fk" value="kiss" ${F.mode === 'kiss' ? 'checked' : ''} data-change="setKind"> 💋 With other groups (a kiss)</label></fieldset>
+        ${shared ? `<p class="muted">You share this backup Sunday with ${esc(shared.filter(h => h !== S.group).map(groupName).join(' and '))}, so they're checked. Pick a hug to make it just your group.</p>` : ''}`}
+      <div id="partners-box" class="${F.mode === 'kiss' || F.entryId ? '' : 'hidden'}"><label id="partners-label">${F.mode === 'kiss' ? `Who's coming with ${esc(groupName(S.group))}?` : 'Add another group (makes it a kiss)'}</label>${partners}</div>
       <div class="hrow"><label class="check"><input type="checkbox" id="closed" ${e && e.closed ? 'checked' : ''}> Keep it closed (other groups can't join)</label>${help('closed', 'Keeping it closed')}</div>
       <label>Where?</label>
       <label class="check"><input type="radio" name="pt" value="home" ${placeType === 'home' ? 'checked' : ''} data-change="placeUi"> Our home</label>
@@ -372,6 +413,15 @@ function openForm(o) {
       <button class="big"${act('saveForm')}>Save</button>`, F.mode);
     placeUi(); rideUi(); renderComing(); rideNudge();
   });
+}
+// Switching between a hug and a kiss on a new claim, without starting over.
+function setKind() {
+  F.mode = (document.querySelector('input[name=fk]:checked') || {}).value === 'kiss' ? 'kiss' : 'hug';
+  document.getElementById('partners-box').classList.toggle('hidden', F.mode !== 'kiss');
+  document.getElementById('partners-label').textContent = `Who's coming with ${groupName(S.group)}?`;
+  const h1 = document.querySelector('main h1');
+  if (h1) h1.textContent = F.mode === 'kiss' ? '💋 Plan a kiss' : '🤗 Give a hug';
+  renderComing();
 }
 function placeUi() {
   const pt = (document.querySelector('input[name=pt]:checked') || {}).value;
@@ -634,6 +684,9 @@ const ACTIONS = {
   saveForm: () => saveForm(),
   join: d => join(d.id),
   drop: d => drop(d.id, d.many === 'true'),
+  confirmDrop: d => confirmDrop(d.id),
+  moveTo: d => moveTo(d.id, d.date),
+  setKind: () => setKind(),
   handOff: d => handOff(d.id),
   saveHandOff: d => saveHandOff(d.id),
   toggle: d => document.getElementById(d.target).classList.toggle('hidden'),

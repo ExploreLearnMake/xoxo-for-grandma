@@ -277,6 +277,22 @@ var XOXO = XOXO || {};
     });
   };
 
+  /**
+   * Sundays to suggest when a group can't make its day: the next ones that need
+   * someone (open, or held only by backup groups), leaving out the entry's own
+   * week and any Sunday a host group marked busy.
+   */
+  X.moveOptions = function (weeks, hosts, blackouts, fromDate, max) {
+    var fromMonday = X.mondayOf(fromDate);
+    return weeks.filter(function (w) {
+      return w.need && w.monday !== fromMonday && !hosts.some(function (h) {
+        return blackouts.some(function (b) { return b.who === h && X.inRange(w.sunday, b.start, b.end); });
+      });
+    }).slice(0, max || 3).map(function (w) {
+      return { date: w.sunday, need: w.need, backupsAway: w.backupsAway, backupsFree: w.backupsFree };
+    });
+  };
+
   X.planWeek = function (monday, entries, blackouts, backupGroupId, today) {
     var sunday = X.addDays(monday, 6);
     var res = { sunday: sunday, want: null, keepId: null, convertId: null, removeIds: [], createStatus: null, skipped: false, backupHosts: [], rehostId: null };
