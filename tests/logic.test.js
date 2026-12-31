@@ -274,3 +274,20 @@ test('week outlook shows which Sundays could use someone', () => {
   assert.equal(w[4].grandmaAway, true);
   assert.equal(w[4].need, null);
 });
+
+test('move options skip the same week and Sundays a host is busy', () => {
+  const weeks = [
+    { monday: '2027-01-04', sunday: '2027-01-10', need: 'backup', backupsAway: [], backupsFree: ['G2', 'G5'] },
+    { monday: '2027-01-11', sunday: '2027-01-17', need: null, backupsAway: [], backupsFree: [] },
+    { monday: '2027-01-18', sunday: '2027-01-24', need: 'backup', backupsAway: ['G2'], backupsFree: ['G5'] },
+    { monday: '2027-01-25', sunday: '2027-01-31', need: 'open', backupsAway: ['G2', 'G5'], backupsFree: [] },
+    { monday: '2027-02-01', sunday: '2027-02-07', need: 'backup', backupsAway: [], backupsFree: ['G2', 'G5'] },
+    { monday: '2027-02-08', sunday: '2027-02-14', need: 'backup', backupsAway: [], backupsFree: ['G2', 'G5'] }
+  ];
+  const busy = [{ who: 'G1', start: '2027-01-31', end: '2027-01-31' }, { who: 'G9', start: '2027-01-24', end: '2027-01-24' }];
+  const o = X.moveOptions(weeks, ['G1'], busy, '2027-01-08', 3);
+  assert.deepEqual(Array.from(o.map(x => x.date)), ['2027-01-24', '2027-02-07', '2027-02-14']); // own week, covered week and busy Sunday left out
+  assert.equal(o[0].need, 'backup');
+  assert.deepEqual(Array.from(o[0].backupsAway), ['G2']);
+  assert.equal(X.moveOptions(weeks, ['G1'], [], '2027-01-08', 2).length, 2);
+});

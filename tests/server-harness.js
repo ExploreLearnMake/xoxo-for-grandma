@@ -53,7 +53,7 @@ const ctx = {
 };
 ctx.Date = class extends Date { constructor(...a) { if (a.length) super(...a); else super(NOW.getTime()); } static now() { return NOW.getTime(); } };
 vm.createContext(ctx);
-vm.runInContext(fs.readFileSync(dir + '/Logic.gs', 'utf8') + '\n' + fs.readFileSync(dir + '/Code.gs', 'utf8') + '\nthis.__api = {ensureTabs_, nightlyJob, dailyJob, api_bootstrap, api_getMonth, api_getFormData, api_notesFor, api_saveEntry, api_joinEntry, api_dropEntry, api_handOff, api_getGroup, api_saveGroup, api_addGroup, api_saveBlackout, api_getGrandma, api_saveNote, api_createHoliday, api_getHoliday, api_addHoliday, notesHtml_, api_updateHoliday, api_cancelEntry, grandmaCardFor_: (e) => XOXO.grandmaCard(cardData_(e, groupsById_())), api_saveHeadcount, api_claimDish, api_addDish, sendNextCardNow, discord_, api_upcoming, mondayPost_, read_, forget_, READ_CACHE_};', ctx);
+vm.runInContext(fs.readFileSync(dir + '/Logic.gs', 'utf8') + '\n' + fs.readFileSync(dir + '/Code.gs', 'utf8') + '\nthis.__api = {ensureTabs_, nightlyJob, dailyJob, api_bootstrap, api_getMonth, api_getFormData, api_notesFor, api_saveEntry, api_joinEntry, api_dropEntry, api_handOff, api_getGroup, api_saveGroup, api_addGroup, api_saveBlackout, api_getGrandma, api_saveNote, api_createHoliday, api_getHoliday, api_addHoliday, notesHtml_, api_updateHoliday, api_cancelEntry, grandmaCardFor_: (e) => XOXO.grandmaCard(cardData_(e, groupsById_())), api_saveHeadcount, api_claimDish, api_addDish, sendNextCardNow, discord_, api_upcoming, mondayPost_, api_moveOptions, api_moveEntry, read_, forget_, READ_CACHE_};', ctx);
 const A = ctx.__api;
 const clear = () => Object.keys(A.READ_CACHE_).forEach(k => delete A.READ_CACHE_[k]);
 const ok = (label, r) => { if (r && r.ok === false) { console.log('FAIL', label, r.error); process.exitCode = 1; } else console.log('ok  ', label); return r; };
@@ -220,3 +220,26 @@ ok('G2 away Feb 14', A.api_saveBlackout({ who: 'G2', start: '2027-02-14', end: '
   console.log(t.split('\n').map(l => '    ' + l).join('\n'));
   NOW = new Date('2027-02-02T16:00:00Z'); clear(); const n2 = sent.discord.length; A.dailyJob();
   ok('no Monday post on Tuesday', !sent.discord.slice(n2).some(d => /This week with Grandma/.test(d.content || '')) ? { ok: true } : { ok: false, error: 'posted' }); }
+
+// Dec 31 round: claim a backup Sunday as a kiss, and move instead of cancel
+NOW = new Date('2027-02-09T16:00:00Z'); clear(); A.nightlyJob(); clear();
+{ const fd = ok('form data for a backup Sunday', A.api_getFormData('2027-02-21', ['G5'], ''));
+  ok('form data names the backup groups', JSON.stringify(fd.backupHosts) === '["G2","G5"]' ? { ok: true } : { ok: false, error: JSON.stringify(fd.backupHosts) });
+  const k = ok('claim the backup Sunday as a kiss', A.api_saveEntry({ actingGroup: 'G5', date: '2027-02-21', time: '4:00 PM', hosts: ['G5', 'G2'], placeType: 'home', ride: 'self' })); clear();
+  const day = A.read_('entries').filter(e => e.date === '2027-02-21' && e.status !== 'cancelled');
+  ok('the backup row became one claimed kiss', day.length === 1 && day[0].status === 'claimed' && day[0].kind === 'kiss' && day[0].hosts === 'G5, G2' ? { ok: true } : { ok: false, error: JSON.stringify(day) }); }
+{ const h = ok('G1 hug on Thursday Feb 25', A.api_saveEntry({ actingGroup: 'G1', date: '2027-02-25', time: '5:00 PM', hosts: ['G1'], placeType: 'home', ride: 'self' })); clear();
+  let o = ok('move options', A.api_moveOptions(h.id, 'G1'));
+  ok('options skip its own week and covered weeks', JSON.stringify(o.options.map(x => x.date)) === '["2027-02-14","2027-03-07","2027-03-14"]' && o.options[0].hot && /away, so only Eli has it/.test(o.options[0].why) ? { ok: true } : { ok: false, error: JSON.stringify(o.options) });
+  ok('G1 busy Mar 7', A.api_saveBlackout({ who: 'G1', start: '2027-03-07', end: '2027-03-07', note: 'away' })); clear();
+  o = A.api_moveOptions(h.id, 'G1');
+  ok('options skip a Sunday the host is busy', JSON.stringify(o.options.map(x => x.date)) === '["2027-02-14","2027-03-14","2027-03-21"]' ? { ok: true } : { ok: false, error: JSON.stringify(o.options) });
+  ok('an outsider cannot move it', (r => r.ok === false ? { ok: true } : { ok: false, error: 'moved' })(A.api_moveEntry(h.id, 'G4', '2027-03-14')));
+  const n = sent.discord.length;
+  ok('move to Mar 14', A.api_moveEntry(h.id, 'G1', '2027-03-14')); clear();
+  const m = A.read_('entries').find(e => e.id === h.id);
+  ok('moved, same time, fresh card', m.date === '2027-03-14' && m.time === '5:00 PM' && !m.cardSent && m.status === 'claimed' ? { ok: true } : { ok: false, error: JSON.stringify(m) });
+  const mar14 = A.read_('entries').filter(e => e.date === '2027-03-14' && e.status !== 'cancelled');
+  ok('the backup on Mar 14 is gone', mar14.length === 1 ? { ok: true } : { ok: false, error: JSON.stringify(mar14) });
+  ok('Feb 28 gets a backup again', A.read_('entries').some(e => e.date === '2027-02-28' && e.status === 'backup') ? { ok: true } : { ok: false, error: 'no backup' });
+  ok('move posted', sent.discord.slice(n).some(d => /moved to Sunday, March 14/.test(d.content || '')) ? { ok: true } : { ok: false, error: JSON.stringify(sent.discord.slice(n).map(d => d.content)) }); }

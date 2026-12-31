@@ -291,8 +291,10 @@ function api_getFormData(date, groupIds, entryId) {
     });
     const blackouts = read_('blackouts').filter(b => XOXO.inRange(date, b.start, b.end));
     const sameDay = read_('entries').filter(e => e.date === date && e.status === 'claimed' && e.id !== entryId);
+    const backupRow = entryId ? null : read_('entries').filter(e => e.date === date && e.status === 'backup')[0];
     return {
       date: date,
+      backupHosts: backupRow ? XOXO.splitList(backupRow.hosts).filter(h => groups[h]) : [],
       dateLabel: XOXO.longDate(date),
       entry: entry,
       groups: Object.keys(groups).map(k => ({ id: k, name: groups[k].name, address: groups[k].address || '', active: yes_(groups[k].active, true) })).filter(g => g.active),
@@ -503,6 +505,54 @@ function api_cancelEntry(id, actingGroup, reason) {
     grandmaChangeIfNeeded_(before, after, groups);
     log_('cancelled', who, id, sent, line);
     return { ok: true };
+  }));
+}
+
+/** Up to 3 Sundays to move a hug or kiss to, the ones that need someone first in line by date. */
+function api_moveOptions(id, groupId) {
+  return wrap_(() => {
+    const groups = groupsById_();
+    const s = settings_();
+    const e = findEntry_(id);
+    if (!e || e.status !== 'claimed' || e.type === 'holiday meal') return { options: [] };
+    const backups = backupGroups_(s, groups);
+    const plain = read_('entries').map(x => ({ id: x.id, date: x.date, status: x.status, type: x.type, hosts: XOXO.splitList(x.hosts) }));
+    const weeks = XOXO.weekOutlook(today_(), 8, plain, blackoutsPlain_(), backups.join(', '));
+    const names = ids => ids.map(g => groups[g] ? groups[g].name : g);
+    const options = XOXO.moveOptions(weeks, XOXO.splitList(e.hosts), blackoutsPlain_(), e.date, 3).map(o => {
+      const away = names(o.backupsAway), free = names(o.backupsFree);
+      return {
+        date: o.date, label: XOXO.longDate(o.date), hot: o.need === 'open' || away.length > 0,
+        why: o.need === 'open' ? 'Nobody has it yet.'
+          : away.length ? XOXO.joinNames(away) + (manyPeople_(away) ? ' are' : ' is') + ' away, so only ' + XOXO.joinNames(free) + (manyPeople_(free) ? ' have' : ' has') + ' it.'
+          : 'Only the backup groups have it.'
+      };
+    });
+    return { options: options };
+  });
+}
+
+/** Moves a hug or kiss to another day, keeping its time and details. Everyone on it is told. */
+function api_moveEntry(id, actingGroup, newDate) {
+  return wrap_(() => withLock_(() => {
+    const groups = groupsById_();
+    const e = findEntry_(id);
+    if (!e || e.status !== 'claimed') throw new Error('That one was not found. It may have been cancelled.');
+    if (!groups[actingGroup]) throw new Error('Pick your group first.');
+    if (!canChangeWholeEntry_(e, actingGroup)) throw new Error('Only a group on this one can move it.');
+    if (!XOXO.isYmd(newDate) || newDate < today_()) throw new Error('Pick a date that hasn\'t passed.');
+    if (newDate === e.date) return { ok: true, id: id };
+    const before = Object.assign({}, e);
+    // A fresh invitation goes to Grandma before the new day.
+    updateRow_('entries', e._row, { date: newDate, cardSent: '', updated: nowText_() });
+    const after = findEntry_(id);
+    syncCalendar_(after);
+    // The new week drops its backup Sunday; the old week gets one back if it needs it.
+    planWeekFor_(after.date);
+    planWeekFor_(before.date);
+    announceChange_(before, after, actingGroup, groups);
+    grandmaChangeIfNeeded_(before, after, groups);
+    return { ok: true, id: id };
   }));
 }
 
